@@ -7,6 +7,7 @@ namespace FusionStack\Laravel\Versioning;
 use Closure;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use stdClass;
 
 /**
  * One breaking change, registered against the version that introduced it in `api.versions.changes`.
@@ -120,7 +121,7 @@ abstract class VersionChange
      */
     protected function addAttribute(array $document, string $attribute, mixed $value = null): array
     {
-        return $this->mapAttributes($document, function (array $attributes) use ($attribute, $value): array {
+        return $this->mapAttributes($document, errors: false, callback: function (array $attributes) use ($attribute, $value): array {
             if (! Arr::has($attributes, $attribute)) {
                 Arr::set($attributes, $attribute, $value instanceof Closure ? $value($attributes) : $value);
             }
@@ -192,13 +193,17 @@ abstract class VersionChange
      */
     protected function renameRelationship(array $document, string $from, string $to): array
     {
-        return Document::mapResources($document, function (array $resource) use ($from, $to): array {
+        $document = Document::mapResources($document, function (array $resource) use ($from, $to): array {
             if (is_array($resource['relationships'] ?? null)) {
                 $resource['relationships'] = self::renameKey($resource['relationships'], $from, $to);
             }
 
             return $resource;
         }, $this->resources);
+
+        return self::mapErrorPointers($document, fn (array $segments): array => array_slice($segments, 0, 3) === ['data', 'relationships', $from]
+            ? ['data', 'relationships', $to, ...array_slice($segments, 3)]
+            : $segments);
     }
 
     /**
@@ -210,7 +215,7 @@ abstract class VersionChange
      */
     protected function mapEnumValues(array $document, string $attribute, array $map): array
     {
-        return $this->mapAttributes($document, function (array $attributes) use ($attribute, $map): array {
+        return $this->mapAttributes($document, errors: false, callback: function (array $attributes) use ($attribute, $map): array {
             $value = Arr::get($attributes, $attribute);
 
             if ((is_string($value) || is_int($value)) && array_key_exists($value, $map)) {
@@ -289,13 +294,18 @@ abstract class VersionChange
      * Apply a callback to the attributes of each matching resource object. An empty attributes
      * object stays an object.
      *
+     * With $errors, error objects whose pointer names an attribute follow it: the callback runs on
+     * a placeholder at the pointer's path, and the pointer moves to wherever the placeholder ends
+     * up. So `/data/attributes/full_name` becomes `/data/attributes/name` for a rename, and a plain
+     * JSON pointer such as `/quantity` becomes `/qty`.
+     *
      * @param  array<array-key, mixed>  $document
      * @param  Closure(array<array-key, mixed>): array<array-key, mixed>  $callback
      * @return array<array-key, mixed>
      */
-    private function mapAttributes(array $document, Closure $callback): array
+    private function mapAttributes(array $document, Closure $callback, bool $errors = true): array
     {
-        return Document::mapResources($document, function (array $resource) use ($callback): array {
+        $document = Document::mapResources($document, function (array $resource) use ($callback): array {
             $original = $resource['attributes'] ?? null;
             $attributes = $callback(is_array($original) ? $original : []);
 
@@ -305,6 +315,96 @@ abstract class VersionChange
 
             return $resource;
         }, $this->resources);
+
+        if (! $errors) {
+            return $document;
+        }
+
+        return self::mapErrorPointers($document, function (array $segments) use ($callback): array {
+            if (array_slice($segments, 0, 2) === ['data', 'attributes']) {
+                $prefix = ['data', 'attributes'];
+            } elseif (($segments[0] ?? null) === 'data') {
+                return $segments;
+            } else {
+                $prefix = [];
+            }
+
+            $path = array_slice($segments, count($prefix));
+
+            if ($path === []) {
+                return $segments;
+            }
+
+            $marker = new stdClass;
+            $placeholder = [];
+            Arr::set($placeholder, implode('.', $path), $marker);
+            $moved = self::find($callback($placeholder), $marker);
+
+            return $moved === null ? $segments : [...$prefix, ...$moved];
+        });
+    }
+
+    /**
+     * Rewrite the `source.pointer` of each error object in a document.
+     *
+     * @param  array<array-key, mixed>  $document
+     * @param  Closure(list<string>): list<string>  $map  Maps the pointer's decoded segments.
+     * @return array<array-key, mixed>
+     */
+    private static function mapErrorPointers(array $document, Closure $map): array
+    {
+        if (! is_array($document['errors'] ?? null)) {
+            return $document;
+        }
+
+        $errors = $document['errors'];
+
+        foreach ($errors as $index => $error) {
+            if (! is_array($error) || ! is_array($error['source'] ?? null) || ! is_string($error['source']['pointer'] ?? null)) {
+                continue;
+            }
+
+            $source = $error['source'];
+            $pointer = $source['pointer'];
+
+            if (! str_starts_with($pointer, '/')) {
+                continue;
+            }
+
+            $segments = array_map(fn (string $segment): string => strtr($segment, ['~1' => '/', '~0' => '~']), explode('/', substr($pointer, 1)));
+            $mapped = $map($segments);
+
+            if ($mapped !== $segments) {
+                $source['pointer'] = '/'.implode('/', array_map(fn (string $segment): string => strtr($segment, ['~' => '~0', '/' => '~1']), $mapped));
+                $error['source'] = $source;
+                $errors[$index] = $error;
+            }
+        }
+
+        $document['errors'] = $errors;
+
+        return $document;
+    }
+
+    /**
+     * The path to a value in a nested array.
+     *
+     * @param  array<array-key, mixed>  $array
+     * @return list<string>|null
+     */
+    private static function find(array $array, object $marker): ?array
+    {
+        foreach ($array as $key => $value) {
+            if ($value === $marker) {
+                return [(string) $key];
+            }
+
+            if (is_array($value) && ($path = self::find($value, $marker)) !== null) {
+                return [(string) $key, ...$path];
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -107,3 +107,27 @@ it('does not overwrite an existing attribute when adding one', function (): void
 
     expect((new HelperChange)->addAttribute($document, 'legacy', 'default'))->toBe($document);
 });
+
+it('moves error pointers with the attribute or relationship they name', function (Closure $down, string $from, string $to): void {
+    $document = ['errors' => [
+        ['code' => 'validation_failed', 'source' => ['pointer' => $from]],
+        ['code' => 'validation_failed', 'source' => ['parameter' => 'filter[status]']],
+        ['code' => 'not_found'],
+    ]];
+
+    $old = $down(new HelperChange, $document);
+
+    expect($old['errors'][0]['source']['pointer'])->toBe($to)
+        ->and(array_slice($old['errors'], 1))->toBe(array_slice($document['errors'], 1));
+})->with([
+    'rename' => [fn ($c, $d) => $c->renameAttribute($d, 'full_name', 'name'), '/data/attributes/full_name', '/data/attributes/name'],
+    'nested member of a renamed object' => [fn ($c, $d) => $c->renameAttribute($d, 'address', 'location'), '/data/attributes/address/line_1', '/data/attributes/location/line_1'],
+    'move into an object' => [fn ($c, $d) => $c->moveAttribute($d, 'town', 'address.city'), '/data/attributes/town', '/data/attributes/address/city'],
+    'flatten' => [fn ($c, $d) => $c->flattenAttributes($d, 'address', ['line_1' => 'address_line_1']), '/data/attributes/address/line_1', '/data/attributes/address_line_1'],
+    'nest' => [fn ($c, $d) => $c->nestAttributes($d, ['line_1'], 'address'), '/data/attributes/line_1', '/data/attributes/address/line_1'],
+    'escaped segments' => [fn ($c, $d) => $c->renameAttribute($d, 'a/b~c', 'd~e/f'), '/data/attributes/a~1b~0c', '/data/attributes/d~0e~1f'],
+    'removed attribute keeps its pointer' => [fn ($c, $d) => $c->removeAttribute($d, 'full_name'), '/data/attributes/full_name', '/data/attributes/full_name'],
+    'other attribute untouched' => [fn ($c, $d) => $c->renameAttribute($d, 'full_name', 'name'), '/data/attributes/email', '/data/attributes/email'],
+    'relationship' => [fn ($c, $d) => $c->renameRelationship($d, 'customer', 'client'), '/data/relationships/customer/data/id', '/data/relationships/client/data/id'],
+    'relationship rename leaves attributes' => [fn ($c, $d) => $c->renameRelationship($d, 'customer', 'client'), '/data/attributes/customer', '/data/attributes/customer'],
+]);

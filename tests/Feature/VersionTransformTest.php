@@ -27,17 +27,17 @@ beforeEach(function (): void {
     ]]);
 
     // Controllers speak only the latest version: they read and write `display_name`.
-    Route::middleware('fusion-stack')->post('customers', fn (Request $request) => response()->json([
+    Route::middleware('fusion-stack')->post('customers', fn (Request $request) => $request->validate(['data.attributes.display_name' => 'required']) ? response()->json([
         'data' => [
             'type' => 'customers',
             'id' => '1',
             'attributes' => ['display_name' => $request->input('data.attributes.display_name'), 'received' => array_keys((array) $request->input('data.attributes'))],
         ],
         'included' => [['type' => 'orders', 'id' => '5', 'attributes' => ['display_name' => 'order label']]],
-    ], 201));
+    ], 201) : null);
 
     Route::middleware('fusion-stack')->post('baskets/{basket}/recalculate', fn (Request $request) => [
-        'quantity' => $request->integer('quantity'),
+        'quantity' => $request->validate(['quantity' => 'required|integer'])['quantity'],
     ])->name('baskets.recalculate');
 
     Route::middleware('fusion-stack')->get('empty', fn () => response()->json([
@@ -78,8 +78,10 @@ it('keeps empty JSON objects as objects', function (): void {
 it('does not transform while versioning is off', function (): void {
     config(['api.versions.enabled' => false]);
 
+    // `name` is not renamed, so the latest-version validation rejects it under the latest name.
     $this->postJson('customers', customerPayload('name'))
-        ->assertJsonPath('data.attributes.received', ['name']);
+        ->assertStatus(422)
+        ->assertJsonPath('errors.0.source.pointer', '/data/attributes/display_name');
 });
 
 it('rejects change classes that are not version changes', function (): void {
@@ -98,4 +100,20 @@ it('applies unreleased changes to every released version but does not resolve th
     $this->postJson('customers', customerPayload('display_name'), ['Api-Version' => '2026-11-30'])
         ->assertStatus(400)
         ->assertJsonPath('errors.0.code', 'invalid_api_version');
+});
+
+it('points validation errors at the field name of the client\'s version', function (string $version, string $pointer): void {
+    $this->postJson('customers', ['data' => ['type' => 'customers', 'attributes' => ['email' => 'a@example.test']]], ['Api-Version' => $version])
+        ->assertStatus(422)
+        ->assertJsonPath('errors.0.source.pointer', $pointer);
+})->with([
+    'oldest version, through two renames' => ['2026-01-01', '/data/attributes/name'],
+    'middle version' => ['2026-06-01', '/data/attributes/full_name'],
+    'latest version' => ['2026-11-30', '/data/attributes/display_name'],
+]);
+
+it('points validation errors on plain JSON action endpoints at the old key', function (): void {
+    $this->postJson('baskets/7/recalculate', [], ['Api-Version' => '2026-06-01'])
+        ->assertStatus(422)
+        ->assertJsonPath('errors.0.source.pointer', '/qty');
 });

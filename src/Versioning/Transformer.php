@@ -29,7 +29,7 @@ final readonly class Transformer
      */
     public function transformRequest(array $payload, RequestContext $context): array
     {
-        foreach ($this->changes($context->version, $payload, $context->request->route()?->getName()) as $change) {
+        foreach ($this->changes($context->version, Document::types($payload), $context->request->route()?->getName()) as $change) {
             $payload = $change->transformRequest($payload, $context);
         }
 
@@ -44,7 +44,15 @@ final readonly class Transformer
      */
     public function transformResponse(array $document, ResponseContext $context): array
     {
-        $changes = array_reverse($this->changes($context->version, $document, $context->request->route()?->getName()));
+        // An error document has no resources, so the request body's types count too: a validation
+        // error on POST /customers then gets the customers changes.
+        $types = Document::types($document);
+
+        if ($context->request->isJson()) {
+            $types = array_values(array_unique([...$types, ...Document::types($context->request->json()->all())]));
+        }
+
+        $changes = array_reverse($this->changes($context->version, $types, $context->request->route()?->getName()));
 
         foreach ($changes as $change) {
             $document = $change->transformResponse($document, $context);
@@ -54,10 +62,10 @@ final readonly class Transformer
     }
 
     /**
-     * @param  array<array-key, mixed>  $document
+     * @param  list<string>  $types
      * @return list<VersionChange>
      */
-    private function changes(ApiVersion $version, array $document, ?string $routeName): array
+    private function changes(ApiVersion $version, array $types, ?string $routeName): array
     {
         $classes = $this->registry->changesAfter($version);
 
@@ -65,7 +73,6 @@ final readonly class Transformer
             return [];
         }
 
-        $types = Document::types($document);
         $changes = [];
 
         foreach ($classes as $class) {
