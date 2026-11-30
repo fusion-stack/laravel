@@ -9,11 +9,10 @@ use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
+use FusionStack\Laravel\Http\RouteAttributes;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
-use ReflectionClass;
-use ReflectionMethod;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -29,7 +28,7 @@ final class AuthorizeScopes
     public function handle(Request $request, Closure $next, string ...$scopes): Response
     {
         $route = $request->route();
-        $required = array_values(array_unique([...$scopes, ...($route instanceof Route ? self::attributeScopes($route) : [])]));
+        $required = array_values(array_unique([...$scopes, ...($route instanceof Route ? array_map(fn (RequiresScope $attribute): string => $attribute->scope, RouteAttributes::of($route, RequiresScope::class)) : [])]));
 
         if ($required === []) {
             return $next($request);
@@ -44,26 +43,5 @@ final class AuthorizeScopes
         }
 
         return $next($request);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function attributeScopes(Route $route): array
-    {
-        $controller = $route->getControllerClass();
-
-        if ($controller === null || ! class_exists($controller)) {
-            return [];
-        }
-
-        $method = $route->getActionMethod();
-        $attributes = (new ReflectionClass($controller))->getAttributes(RequiresScope::class);
-
-        if (method_exists($controller, $method)) {
-            array_push($attributes, ...(new ReflectionMethod($controller, $method))->getAttributes(RequiresScope::class));
-        }
-
-        return array_map(fn ($attribute): string => $attribute->newInstance()->scope, $attributes);
     }
 }

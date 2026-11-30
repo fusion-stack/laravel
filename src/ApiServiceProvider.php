@@ -22,6 +22,7 @@ use FusionStack\Laravel\Http\Middleware\RateLimit;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveClient;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
+use FusionStack\Laravel\Http\Middleware\SetCacheControl;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
 use FusionStack\Laravel\Http\Middleware\TransformResponse;
 use FusionStack\Laravel\Idempotency\CacheStore;
@@ -96,6 +97,8 @@ final class ApiServiceProvider extends ServiceProvider
         $router->middlewareGroup('fusion-stack', self::MIDDLEWARE);
         // `scope:orders:write` for routes without a controller to put #[RequiresScope] on.
         $router->aliasMiddleware('scope', AuthorizeScopes::class);
+        // `cache-control:public,max-age=60` for a route or group's successful GET responses.
+        $router->aliasMiddleware('cache-control', SetCacheControl::class);
 
         // The built-in api_key guard, unless the application defines its own.
         Auth::viaRequest('fusion-stack-api-key', function (Request $request): ?ApiKey {

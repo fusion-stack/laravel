@@ -193,10 +193,19 @@ return [
     | If-None-Match matches it gets a 304 Not Modified with no body. Each API
     | version has its own ETags. Responses that set their own ETag keep it.
     |
+    | They also get `cache_control`, unless a route sets its own with the
+    | `cache-control:public,max-age=60` middleware or the controller with
+    | #[CacheControl]. The default makes clients revalidate with the ETag
+    | every time. Every GET and HEAD response gets the `vary` headers, so
+    | shared caches keep versions and callers apart; Api-Version is left out
+    | while versioning is off.
+    |
     */
 
     'http_cache' => [
         'etags' => true,
+        'cache_control' => 'private, no-cache',
+        'vary' => ['Api-Version', 'Authorization', 'Accept'],
     ],
 
     /*

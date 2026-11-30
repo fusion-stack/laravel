@@ -2,12 +2,28 @@
 
 declare(strict_types=1);
 
+use FusionStack\Laravel\Caching\CacheControl;
 use FusionStack\Laravel\Tests\Fixtures\RenameFullNameToDisplayName;
 use FusionStack\Laravel\Tests\Fixtures\RenameNameToFullName;
 use FusionStack\Laravel\Versioning\ResponseContext;
 use FusionStack\Laravel\Versioning\VersionChange;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+
+#[CacheControl(maxAge: 300, public: true)]
+final class CachedReportController
+{
+    public function daily(): array
+    {
+        return ['ok' => true];
+    }
+
+    #[CacheControl(maxAge: 60, private: true, staleWhileRevalidate: 30)]
+    public function live(): array
+    {
+        return ['ok' => true];
+    }
+}
 
 final class CountResponseTransforms extends VersionChange
 {
@@ -38,6 +54,13 @@ beforeEach(function (): void {
         Route::get('tagged', fn () => response()->json(['ok' => true])->setEtag('v7'));
         Route::post('customers', fn () => ['ok' => true]);
         Route::get('missing', fn () => abort(404));
+        Route::get('reports/daily', [CachedReportController::class, 'daily'])->middleware('cache-control:no-store');
+        Route::get('reports/live', [CachedReportController::class, 'live']);
+        Route::middleware('cache-control:public,max-age=600')->group(function (): void {
+            Route::get('catalogue', fn () => ['ok' => true]);
+            Route::get('catalogue/featured', fn () => ['ok' => true])->middleware('cache-control:public,max-age=30');
+        });
+        Route::get('varied', fn () => response()->json(['ok' => true])->setVary('Origin'));
     });
 });
 
@@ -117,4 +140,36 @@ it('does nothing while switched off', function (): void {
     config(['api.http_cache.etags' => false]);
 
     expect(fetch('customers/1', etag: '*')->assertOk()->headers->has('ETag'))->toBeFalse();
+});
+
+it('sets Cache-Control from the action, then the controller, then route middleware, then config', function (string $uri, string $expected): void {
+    $response = fetch($uri)->assertOk();
+
+    expect(array_map(trim(...), explode(',', (string) $response->headers->get('Cache-Control'))))->toEqualCanonicalizing(explode(', ', $expected));
+    fetch($uri, etag: $response->headers->get('ETag'))->assertStatus(304)->assertHeader('Cache-Control', $response->headers->get('Cache-Control'));
+})->with([
+    'config default' => ['customers/1', 'no-cache, private'],
+    'route group' => ['catalogue', 'max-age=600, public'],
+    'route inside a group' => ['catalogue/featured', 'max-age=30, public'],
+    'controller beats route middleware' => ['reports/daily', 'max-age=300, public'],
+    'action beats controller' => ['reports/live', 'max-age=60, private, stale-while-revalidate=30'],
+]);
+
+it('leaves Cache-Control alone on errors and writes', function (): void {
+    config(['api.http_cache.cache_control' => 'public, max-age=60']);
+
+    expect(fetch('missing')->headers->get('Cache-Control'))->not->toContain('max-age')
+        ->and(test()->postJson('customers')->headers->get('Cache-Control'))->not->toContain('max-age');
+});
+
+it('sets Vary on GET responses, errors included, keeping existing values', function (): void {
+    expect(fetch('customers/1')->baseResponse->getVary())->toBe(['Api-Version', 'Authorization', 'Accept'])
+        ->and(fetch('missing')->baseResponse->getVary())->toBe(['Api-Version', 'Authorization', 'Accept'])
+        ->and(fetch('varied')->baseResponse->getVary())->toBe(['Origin', 'Api-Version', 'Authorization', 'Accept'])
+        ->and(test()->postJson('customers')->headers->has('Vary'))->toBeFalse();
+
+    expect(fetch('varied')->headers->all('vary'))->toBe(['Origin, Api-Version, Authorization, Accept'], 'One header line');
+
+    config(['api.versions.enabled' => false]);
+    expect(test()->getJson('customers/1')->baseResponse->getVary())->toBe(['Authorization', 'Accept']);
 });

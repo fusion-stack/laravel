@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FusionStack\Laravel\Caching;
+
+use FusionStack\Laravel\Auth\ApiClient;
+use FusionStack\Laravel\Versioning\ApiVersion;
+use Illuminate\Http\Request;
+use Stringable;
+
+/**
+ * A cache key for what a request asks for: method, path, pinned version, account and query
+ * parameters. Query parameters are normalised, so `include=a,b` and `include=b,a` share a key
+ * while `sort=a,b` and `sort=b,a` do not. The account defaults to the client, so data scoped
+ * to one client is never served to another; widen it only for data the wider group may see.
+ *
+ *     Cache::remember((string) CacheKey::for($request)->account("team:{$teamId}"), 60, fn () => ...);
+ */
+final readonly class CacheKey implements Stringable
+{
+    /** Query parameters whose comma-separated values are sets, so order does not matter. */
+    private const array UNORDERED = ['include', 'fields'];
+
+    private function __construct(
+        private Request $request,
+        private ?string $account,
+        private bool $versioned,
+    ) {}
+
+    /**
+     * The key for the request, scoped to its client (`guest` without one).
+     */
+    public static function for(Request $request): self
+    {
+        return new self($request, ApiClient::current($request)->id ?? 'guest', true);
+    }
+
+    /**
+     * Scope the key to an account or tenant instead of the client, such as `team:5`, or null to
+     * share it with every caller.
+     */
+    public function account(?string $account): self
+    {
+        return new self($this->request, $account, $this->versioned);
+    }
+
+    /**
+     * Leave the pinned version out, for values in the latest version's shape that serve every
+     * version, such as responses cached before the down-transform.
+     */
+    public function withoutVersion(): self
+    {
+        return new self($this->request, $this->account, false);
+    }
+
+    /**
+     * What the key is made of, for debugging.
+     *
+     * @return array{method: string, path: string, version: string|null, account: string|null, query: array<array-key, mixed>}
+     */
+    public function parts(): array
+    {
+        $version = $this->request->attributes->get(ApiVersion::class);
+
+        return [
+            'method' => $this->request->isMethod('HEAD') ? 'GET' : $this->request->method(),
+            'path' => '/'.ltrim($this->request->path(), '/'),
+            'version' => $this->versioned && $version instanceof ApiVersion ? (string) $version : null,
+            'account' => $this->account,
+            'query' => self::normalise($this->request->query->all()),
+        ];
+    }
+
+    public function __toString(): string
+    {
+        return 'fusion-stack:'.hash('xxh128', (string) json_encode($this->parts()));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $query
+     * @return array<array-key, mixed>
+     */
+    private static function normalise(array $query, ?string $parent = null): array
+    {
+        ksort($query);
+
+        foreach ($query as $key => $value) {
+            if (is_array($value)) {
+                $query[$key] = self::normalise($value, $parent ?? (string) $key);
+            } elseif (is_string($value) && in_array($parent ?? (string) $key, self::UNORDERED, true)) {
+                $values = explode(',', $value);
+                sort($values);
+                $query[$key] = implode(',', $values);
+            }
+        }
+
+        return $query;
+    }
+}
