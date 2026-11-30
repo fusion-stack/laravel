@@ -7,6 +7,8 @@ namespace FusionStack\Laravel\Versioning;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class VersionResolver
 {
@@ -52,5 +54,53 @@ final readonly class VersionResolver
         }
 
         return $version;
+    }
+
+    /**
+     * Check the matched route exists in the version, using the routes that version changes added,
+     * removed or made unavailable. Only named routes can be versioned.
+     *
+     * @throws NotFoundHttpException When the route did not exist yet or was removed.
+     * @throws ApiException When the route is unavailable to the version.
+     */
+    public function assertRouteAvailable(Request $request, ApiVersion $version): void
+    {
+        $route = $request->route();
+        $name = is_object($route) ? $route->getName() : null;
+
+        if ($name === null) {
+            return;
+        }
+
+        foreach ($this->registry->changes() as $date => $classes) {
+            $older = $version->date < $date;
+
+            foreach ($classes as $class) {
+                $change = new $class;
+
+                if (($older && self::matches($change->addedRoutes, $name)) || (! $older && self::matches($change->removedRoutes, $name))) {
+                    throw new NotFoundHttpException("The route {$request->path()} could not be found.");
+                }
+
+                if ($older && self::matches($change->unavailableToOlderVersions, $name)) {
+                    $introduced = $this->registry->findByDate($date);
+
+                    throw new ApiException(
+                        ApiErrorCode::EndpointUnavailableForVersion,
+                        "{$request->method()} /{$request->path()} is not available in API version {$version}. Upgrade to {$introduced} or later to use it.",
+                        meta: ['minimum_version' => (string) $introduced, 'latest_version' => (string) $this->registry->latest],
+                        links: $this->upgradeGuideUrl === null ? [] : ['about' => $this->upgradeGuideUrl],
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $patterns
+     */
+    private static function matches(array $patterns, string $name): bool
+    {
+        return Str::is($patterns, $name);
     }
 }

@@ -32,6 +32,31 @@ abstract class VersionChange
     public array $resources = [];
 
     /**
+     * Route names (patterns allowed) this version added. Older versions get a 404, as if the
+     * route did not exist.
+     *
+     * @var list<string>
+     */
+    public array $addedRoutes = [];
+
+    /**
+     * Route names (patterns allowed) this version removed. The routes stay in the application for
+     * older clients; this version and newer get a 404.
+     *
+     * @var list<string>
+     */
+    public array $removedRoutes = [];
+
+    /**
+     * Route names (patterns allowed) that older versions can no longer use, because their
+     * responses cannot be translated to the old shape. Older versions get a 410
+     * `endpoint_unavailable_for_version`; the rest of the API keeps working for them.
+     *
+     * @var list<string>
+     */
+    public array $unavailableToOlderVersions = [];
+
+    /**
      * @param  array<array-key, mixed>  $payload
      * @return array<array-key, mixed>
      */

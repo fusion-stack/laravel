@@ -113,6 +113,17 @@ final readonly class VersionRegistry
     }
 
     /**
+     * Every registered change class, keyed by the date of the version that introduced it,
+     * oldest first.
+     *
+     * @return array<string, list<class-string<VersionChange>>>
+     */
+    public function changes(): array
+    {
+        return $this->changes;
+    }
+
+    /**
      * Find the released version for a requested one. A request for a date matches the version on
      * that date; a request that also names a release must name the same release.
      */

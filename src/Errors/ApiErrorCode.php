@@ -18,6 +18,7 @@ enum ApiErrorCode: string implements ErrorCode
     case RateLimited = 'rate_limited';
     case InvalidApiVersion = 'invalid_api_version';
     case ApiVersionRetired = 'api_version_retired';
+    case EndpointUnavailableForVersion = 'endpoint_unavailable_for_version';
     case HttpError = 'http_error';
     case ServerError = 'server_error';
     case ServiceUnavailable = 'service_unavailable';
@@ -50,7 +51,7 @@ enum ApiErrorCode: string implements ErrorCode
             self::NotFound => 404,
             self::MethodNotAllowed => 405,
             self::Conflict => 409,
-            self::ApiVersionRetired => 410,
+            self::ApiVersionRetired, self::EndpointUnavailableForVersion => 410,
             self::ValidationFailed => 422,
             self::RateLimited => 429,
             self::ServerError => 500,
@@ -63,6 +64,7 @@ enum ApiErrorCode: string implements ErrorCode
         return match ($this) {
             self::InvalidApiVersion => 'Invalid API version',
             self::ApiVersionRetired => 'API version retired',
+            self::EndpointUnavailableForVersion => 'Endpoint unavailable for this API version',
             self::ValidationFailed => 'Validation failed',
             self::RateLimited => 'Too many requests',
             self::HttpError => 'HTTP error',

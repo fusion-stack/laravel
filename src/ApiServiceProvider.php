@@ -8,6 +8,7 @@ use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
 use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
+use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
@@ -32,6 +33,7 @@ final class ApiServiceProvider extends ServiceProvider
     public const array MIDDLEWARE = [
         RequestId::class,
         ResolveVersion::class,
+        EnsureRouteInVersion::class,
         TransformRequest::class,
         TransformResponse::class,
     ];
