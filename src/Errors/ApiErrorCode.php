@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FusionStack\Laravel\Errors;
+
+use Symfony\Component\HttpFoundation\Response;
+
+enum ApiErrorCode: string implements ErrorCode
+{
+    case BadRequest = 'bad_request';
+    case Unauthenticated = 'unauthenticated';
+    case Forbidden = 'forbidden';
+    case NotFound = 'not_found';
+    case MethodNotAllowed = 'method_not_allowed';
+    case Conflict = 'conflict';
+    case ValidationFailed = 'validation_failed';
+    case RateLimited = 'rate_limited';
+    case InvalidApiVersion = 'invalid_api_version';
+    case ApiVersionRetired = 'api_version_retired';
+    case HttpError = 'http_error';
+    case ServerError = 'server_error';
+    case ServiceUnavailable = 'service_unavailable';
+
+    /**
+     * The code for an HTTP error status that has no more specific code.
+     */
+    public static function forStatus(int $status): self
+    {
+        return match ($status) {
+            400 => self::BadRequest,
+            401 => self::Unauthenticated,
+            403 => self::Forbidden,
+            404 => self::NotFound,
+            405 => self::MethodNotAllowed,
+            409 => self::Conflict,
+            422 => self::ValidationFailed,
+            429 => self::RateLimited,
+            503 => self::ServiceUnavailable,
+            default => $status >= 500 ? self::ServerError : self::HttpError,
+        };
+    }
+
+    public function status(): int
+    {
+        return match ($this) {
+            self::BadRequest, self::InvalidApiVersion, self::HttpError => 400,
+            self::Unauthenticated => 401,
+            self::Forbidden => 403,
+            self::NotFound => 404,
+            self::MethodNotAllowed => 405,
+            self::Conflict => 409,
+            self::ApiVersionRetired => 410,
+            self::ValidationFailed => 422,
+            self::RateLimited => 429,
+            self::ServerError => 500,
+            self::ServiceUnavailable => 503,
+        };
+    }
+
+    public function title(): string
+    {
+        return match ($this) {
+            self::InvalidApiVersion => 'Invalid API version',
+            self::ApiVersionRetired => 'API version retired',
+            self::ValidationFailed => 'Validation failed',
+            self::RateLimited => 'Too many requests',
+            self::HttpError => 'HTTP error',
+            default => Response::$statusTexts[$this->status()],
+        };
+    }
+}

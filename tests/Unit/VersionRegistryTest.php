@@ -1,0 +1,33 @@
+<?php
+
+declare(strict_types=1);
+
+use FusionStack\Laravel\Versioning\ApiVersion;
+use FusionStack\Laravel\Versioning\VersionRegistry;
+
+it('parses versions', function (string $value, string $date, ?string $name): void {
+    $version = ApiVersion::parse($value);
+
+    expect($version?->date)->toBe($date)
+        ->and($version?->name)->toBe($name)
+        ->and((string) $version)->toBe($value);
+})->with([
+    ['2026-11-30', '2026-11-30', null],
+    ['2027-01-15.atlas', '2027-01-15', 'atlas'],
+    ['2028-02-29.big-bang2', '2028-02-29', 'big-bang2'],
+]);
+
+it('rejects malformed versions', function (string $value): void {
+    expect(ApiVersion::parse($value))->toBeNull();
+})->with(['2026-1-30', '2027-02-29', '2026-11-30.', '2026-11-30.2nd', '2026-11-30.atlas.x', '2026-11-30T00:00', '']);
+
+it('rejects invalid version config', function (array $config, string $message): void {
+    expect(fn () => VersionRegistry::fromConfig($config))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'no latest' => [['latest' => null], 'Set api.versions.latest'],
+    'malformed version' => [['latest' => '2026-11-30', 'changes' => ['2026-6-1' => []]], '[2026-6-1] is not a valid API version'],
+    'two names on one date' => [['latest' => '2027-01-15.atlas', 'changes' => ['2027-01-15.borealis' => []]], 'share a date'],
+    'change after latest' => [['latest' => '2026-11-30', 'changes' => ['2027-01-15' => []]], 'newer than the latest version'],
+    'retired default' => [['latest' => '2026-11-30', 'default' => '2026-06-01', 'retired' => ['2026-06-01']], 'cannot be retired'],
+    'retired latest' => [['latest' => '2026-11-30', 'retired' => ['2026-11-30']], 'cannot be retired'],
+]);
