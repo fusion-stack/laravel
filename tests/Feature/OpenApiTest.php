@@ -19,9 +19,11 @@ use FusionStack\Laravel\Tests\Fixtures\Query\RenameClientsToCustomers;
 use FusionStack\Laravel\Tests\Fixtures\Query\RenameOrderAmountToTotal;
 use FusionStack\Laravel\Versioning\ApiVersion;
 use FusionStack\Laravel\Versioning\VersionChange;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
@@ -95,6 +97,30 @@ final class OpenApiOrderController
     public function internal(): array
     {
         return [];
+    }
+}
+
+final class OpenApiTag extends Model
+{
+    protected $table = 'tags';
+
+    protected $casts = ['labels' => 'json'];
+}
+
+#[Describe('labels', example: ['urgent'])]
+#[Describe('slug', example: 'urgent')]
+#[Describe('settings', example: ['colour' => 'red'])]
+final class OpenApiTagResource extends JsonApiResource
+{
+    public array $attributes = ['labels', 'slug', 'settings'];
+}
+
+final class OpenApiTagController
+{
+    #[Endpoint('Get a tag', resource: OpenApiTagResource::class)]
+    public function show(string $id): OpenApiTagResource
+    {
+        return new OpenApiTagResource(new OpenApiTag);
     }
 }
 
@@ -373,4 +399,21 @@ it('makes rule examples that pass the rules', function (): void {
         ->and(RuleSchema::example('string|min:10'))->toBe('examplexxx')
         ->and(RuleSchema::example(['email']))->toBe('user@example.com')
         ->and(RuleSchema::example(['nullable', 'boolean']))->toBeTrue();
+});
+
+it('types JSON casts and fields that are not columns by their example', function (): void {
+    Schema::create('tags', function (Blueprint $table): void {
+        $table->id();
+        $table->text('labels');
+    });
+    Relation::morphMap(['open_api_tags' => OpenApiTag::class]);
+    Route::middleware('fusion-stack')->get('tags/{id}', [OpenApiTagController::class, 'show']);
+
+    $schema = openApi('2026-06-01')['components']['schemas'];
+    $attributes = array_values(array_filter($schema, fn (array $s): bool => isset($s['properties']['attributes']['properties']['labels'])))[0]['properties']['attributes']['properties'];
+
+    // A JSON cast on a text column is not a string.
+    expect($attributes['labels'])->toBe(['examples' => [['urgent']], 'type' => 'array', 'items' => ['type' => 'string']])
+        ->and($attributes['slug'])->toBe(['examples' => ['urgent'], 'type' => 'string'])
+        ->and($attributes['settings'])->toBe(['examples' => [['colour' => 'red']], 'type' => 'object']);
 });

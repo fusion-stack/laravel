@@ -95,6 +95,8 @@ final readonly class Describe
 
         if ($this->example !== null) {
             $schema['examples'] = [$this->example];
+            // Fields that are not columns, such as accessors, are typed by their example.
+            $schema += self::exampleType($this->example) ?? [];
         }
 
         if ($this->values !== []) {
@@ -104,5 +106,21 @@ final readonly class Describe
         }
 
         return $schema;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function exampleType(mixed $example): ?array
+    {
+        return match (true) {
+            is_string($example) => ['type' => 'string'],
+            is_int($example) => ['type' => 'integer'],
+            is_float($example) => ['type' => 'number'],
+            is_bool($example) => ['type' => 'boolean'],
+            is_array($example) && array_is_list($example) => ['type' => 'array'] + ($example === [] ? [] : ['items' => self::exampleType($example[0]) ?? new \stdClass]),
+            is_array($example) => ['type' => 'object'],
+            default => null,
+        };
     }
 }

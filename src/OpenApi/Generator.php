@@ -508,6 +508,9 @@ final class Generator
             'bool', 'boolean' => ['type' => 'boolean'],
             'string', 'encrypted', 'hashed' => ['type' => 'string'],
             'date', 'datetime', 'immutable_date', 'immutable_datetime' => ['type' => 'string', 'format' => 'date-time'],
+            // An array or object stored as text: untyped rather than typed from the column, so a
+            // #[Describe] example can type it.
+            'array', 'json', 'object', 'collection' => [],
             default => null,
         };
     }
