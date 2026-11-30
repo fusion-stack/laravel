@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace FusionStack\Laravel\Tests\Fixtures\Query;
 
 use FusionStack\Laravel\Auth\ApiClient;
+use FusionStack\Laravel\OpenApi\Describe;
 use FusionStack\Laravel\Query\ApiQuery;
 use Illuminate\Database\Eloquent\Builder;
 
 /** @extends ApiQuery<Order> */
+#[Describe('status', 'Where the order is.')]
 class OrderQuery extends ApiQuery
 {
     protected string $model = Order::class;

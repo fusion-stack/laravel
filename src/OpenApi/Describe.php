@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FusionStack\Laravel\OpenApi;
 
 use Attribute;
+use FusionStack\Laravel\Query\ApiQuery;
 use ReflectionClass;
 
 /**
@@ -25,7 +26,7 @@ use ReflectionClass;
  * Name fields in the latest version; older versions' docs show them under their old names. On a
  * resource, a field is an attribute or relationship. On a form request, it is a rule key, or for
  * JSON:API bodies the attribute or relationship name alone (`total_cents` for
- * `data.attributes.total_cents`).
+ * `data.attributes.total_cents`). On an ApiQuery, the attribute describes a filter.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::IS_REPEATABLE)]
 final readonly class Describe
@@ -55,7 +56,8 @@ final readonly class Describe
             $fields[$describe->field] = $describe;
         }
 
-        $described = method_exists($describable, 'describe') ? $describable->describe() : [];
+        // ApiQuery::describe() returns what clients may ask for, not descriptions.
+        $described = method_exists($describable, 'describe') && ! $describable instanceof ApiQuery ? $describable->describe() : [];
 
         foreach (is_array($described) ? $described : [] as $field => $value) {
             $field = (string) $field;

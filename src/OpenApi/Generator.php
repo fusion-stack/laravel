@@ -71,6 +71,12 @@ final class Generator
     /** @var array<string, string> Scopes the documented routes require, with their descriptions. */
     private array $scopes = [];
 
+    /** @var array<string, string> Where each scope is first required. */
+    private array $scopeLocations = [];
+
+    /** @var array<string, array{kind: string, item: string, location: string}> */
+    private array $undocumented = [];
+
     /** @var array<string, true> Schemas built with their model, so typed from its columns and casts. */
     private array $typed = [];
 
@@ -91,6 +97,8 @@ final class Generator
         $this->operationIds = [];
         $this->typed = [];
         $this->scopes = [];
+        $this->scopeLocations = [];
+        $this->undocumented = [];
         $paths = [];
 
         foreach ($this->router->getRoutes()->getRoutes() as $route) {
@@ -113,8 +121,20 @@ final class Generator
 
             $path = '/'.ltrim(str_replace('?}', '}', $route->uri()), '/');
 
+            if ($endpoint?->summary === null) {
+                foreach (array_diff($route->methods(), ['HEAD']) as $method) {
+                    $this->missing('endpoint', "{$method} {$path}", $this->location($action));
+                }
+            }
+
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
                 $paths[$path][strtolower($method)] = $this->operation($route, $request, $method, $path, $action, $endpoint);
+            }
+        }
+
+        foreach ($this->scopes as $scope => $description) {
+            if ($description === '') {
+                $this->missing('scope', $scope, $this->scopeLocations[$scope] ?? '');
             }
         }
 
@@ -174,6 +194,9 @@ final class Generator
         $query = null;
         $rules = [];
         $describes = [];
+        $queryDescribes = [];
+        $queryClass = '';
+        $formClass = '';
 
         foreach ($action?->getParameters() ?? [] as $parameter) {
             $class = self::className($parameter->getType());
@@ -181,8 +204,11 @@ final class Generator
             if ($class !== null && is_subclass_of($class, ApiQuery::class)) {
                 $instance = $this->container->make($class, ['request' => $request]);
                 $query = $instance instanceof ApiQuery ? $instance->describe() : null;
+                $queryDescribes = $instance instanceof ApiQuery ? Describe::fieldsOf($instance) : [];
+                $queryClass = $class;
             } elseif ($class !== null && is_subclass_of($class, FormRequest::class)) {
                 [$rules, $describes] = $this->rules($class, $request);
+                $formClass = $class;
             }
         }
 
@@ -194,6 +220,7 @@ final class Generator
         $scopes = array_map(fn (RequiresScope $scope): string => $scope->scope, $required);
 
         foreach ($required as $scope) {
+            $this->scopeLocations[$scope->scope] ??= $this->location($action);
             $this->scopes[$scope->scope] = ($this->scopes[$scope->scope] ?? '') !== '' ? $this->scopes[$scope->scope] : $scope->description;
         }
 
@@ -205,7 +232,7 @@ final class Generator
 
         $parameters = [
             ...array_map(fn (string $name): array => ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']], array_values(array_filter($route->parameterNames(), is_string(...)))),
-            ...($query === null ? [] : $this->queryParameters($query, $request, $collection)),
+            ...($query === null ? [] : $this->queryParameters($query, $request, $collection, $queryDescribes, $queryClass)),
             ...$this->headerParameters($method),
         ];
 
@@ -221,7 +248,7 @@ final class Generator
             'description' => $description === '' ? null : $description,
             'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
             'parameters' => $parameters === [] ? null : $parameters,
-            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example, $describes),
+            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example, $describes, $formClass),
             'responses' => $responses,
             'security' => $this->config->get('api.auth.enabled')
                 ? ($scopes === [] ? [new \stdClass, ['bearer' => []]] : [['bearer' => array_values(array_unique($scopes))]])
@@ -327,6 +354,16 @@ final class Generator
         $describes = $this->resourceDescribes($resource);
         $attributes = $this->resourceList($resource, 'attributes', 'toAttributes');
         $relationships = $this->resourceList($resource, 'relationships', 'toRelationships');
+
+        foreach ([$attributes ?? [], $relationships ?? []] as $fields) {
+            foreach ($fields as $key => $value) {
+                $field = is_int($key) ? (is_string($value) ? $value : null) : (string) $key;
+
+                if ($field !== null && ! isset($describes[$field])) {
+                    $this->missing('field', "{$type}.{$field}", $resource);
+                }
+            }
+        }
 
         $attributeSchema = $attributes === null
             ? ['type' => 'object']
@@ -609,9 +646,10 @@ final class Generator
 
     /**
      * @param  array<string, mixed>  $query  From ApiQuery::describe().
+     * @param  array<string, Describe>  $describes  The query's #[Describe] attributes, by filter.
      * @return list<array<string, mixed>>
      */
-    private function queryParameters(array $query, Request $request, bool $collection): array
+    private function queryParameters(array $query, Request $request, bool $collection, array $describes, string $queryClass): array
     {
         /** @var array{model: class-string<Model>, type: string, includes: list<string>, fields: array<string, list<string>>, filters: array<string, list<string>>, sorts: list<string>, default_sort: string, pagination: string, with_total: bool} $query */
         $type = $query['type'];
@@ -632,6 +670,11 @@ final class Generator
         if ($collection) {
             foreach ($query['filters'] as $name => $operators) {
                 $clientName = $this->clientName($type, $name, $request);
+                $described = $describes[$name]->description ?? null;
+
+                if ($described === null) {
+                    $this->missing('filter', "{$type}.{$name}", $queryClass);
+                }
 
                 foreach ($operators as $operator) {
                     $parameters[] = $this->queryParameter(
@@ -640,7 +683,7 @@ final class Generator
                             'eq' => "Only results whose {$clientName} matches.",
                             'in' => "Only results whose {$clientName} is one of these comma-separated values.",
                             default => "Only results whose {$clientName} is {$operator} the value.",
-                        },
+                        }.($described === null ? '' : " {$described}"),
                     );
                 }
             }
@@ -721,7 +764,7 @@ final class Generator
      * @param  array<string, Describe>  $describes
      * @return array<string, mixed>
      */
-    private function requestBody(array $rules, Request $request, ?Model $example, array $describes): array
+    private function requestBody(array $rules, Request $request, ?Model $example, array $describes, string $formClass): array
     {
         $jsonApi = array_any(array_keys($rules), fn (string $field): bool => str_starts_with($field, 'data.'));
         $type = '';
@@ -739,6 +782,13 @@ final class Generator
         foreach ($rules as $field => $fieldRules) {
             $segments = explode('.', $field);
             $original = $segments;
+            $name = $jsonApi
+                ? (in_array($original[1] ?? null, ['attributes', 'relationships'], true) ? ($original[2] ?? null) : null)
+                : $original[0];
+
+            if ($name !== null && $name !== '*' && ! isset($describes[$name]) && ! isset($describes[$field])) {
+                $this->missing('field', $type === '' ? $name : "{$type}.{$name}", $formClass);
+            }
 
             if ($jsonApi && in_array($segments[1] ?? null, ['attributes', 'relationships'], true) && isset($segments[2])) {
                 $segments[2] = $this->clientName($type, $segments[2], $request);
@@ -1039,7 +1089,15 @@ final class Generator
 
     private function endpoint(Route $route, Request $request): ?Endpoint
     {
-        return $this->attributes($route, $request, Endpoint::class)[0] ?? null;
+        $endpoint = $this->attributes($route, $request, Endpoint::class)[0] ?? null;
+        $uses = $route->getAction('uses');
+
+        // A closure route carries #[Endpoint] on the closure.
+        if ($endpoint === null && $uses instanceof Closure && ! $request->attributes->get(LegacyAction::class) instanceof LegacyAction) {
+            $endpoint = ((new ReflectionFunction($uses))->getAttributes(Endpoint::class)[0] ?? null)?->newInstance();
+        }
+
+        return $endpoint;
     }
 
     /**
@@ -1112,7 +1170,15 @@ final class Generator
 
             foreach ($enum::cases() as $case) {
                 // Each code once; an application's own case replaces the package's.
-                $text = Description::of($case) ?? ($case instanceof ErrorCode ? $case->title().'.' : '');
+                $described = Description::of($case);
+                $text = $described ?? ($case instanceof ErrorCode ? $case->title().'.' : '');
+                $key = 'error code|'.$case->value;
+                unset($this->undocumented[$key]);
+
+                if ($described === null) {
+                    $this->undocumented[$key] = ['kind' => 'error code', 'item' => (string) $case->value, 'location' => $enum];
+                }
+
                 $descriptions[(string) $case->value] = trim(($case instanceof ErrorCode ? $case->status().': ' : '').$text, ': ');
             }
         }
@@ -1138,6 +1204,46 @@ final class Generator
                 'errors' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Error']],
             ]],
         ];
+    }
+
+    /**
+     * What the last generated document has no description for: endpoints without an #[Endpoint]
+     * summary, resource and request body fields, filters, error codes and scopes. Types, fields
+     * and filters are named as in the code. api:docs:lint reports them.
+     *
+     * @return list<array{kind: string, item: string, location: string}>
+     */
+    public function undocumented(): array
+    {
+        $gaps = array_values($this->undocumented);
+        usort($gaps, fn (array $a, array $b): int => [$a['kind'], $a['item'], $a['location']] <=> [$b['kind'], $b['item'], $b['location']]);
+
+        return $gaps;
+    }
+
+    private function missing(string $kind, string $item, string $location): void
+    {
+        $this->undocumented["{$kind}|{$item}|{$location}"] = ['kind' => $kind, 'item' => $item, 'location' => $location];
+    }
+
+    /**
+     * Where an action is defined, such as `App\Http\Controllers\OrderController@index` or
+     * `routes/api.php:12` for a closure.
+     */
+    private function location(?ReflectionFunctionAbstract $action): string
+    {
+        if ($action instanceof ReflectionMethod) {
+            return $action->class.'@'.$action->name;
+        }
+
+        $file = $action?->getFileName();
+        $cwd = getcwd();
+
+        if ($action === null || ! is_string($file)) {
+            return '';
+        }
+
+        return (is_string($cwd) ? Str::after($file, $cwd.DIRECTORY_SEPARATOR) : $file).':'.$action->getStartLine();
     }
 
     /**

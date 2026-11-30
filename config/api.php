@@ -275,6 +275,8 @@ return [
         'redoc' => [
             'url' => 'https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js',
         ],
+        // api:docs:lint lists what has no description. 'fail' also exits with an error, for CI.
+        'lint' => 'warn',
     ],
 
     /*

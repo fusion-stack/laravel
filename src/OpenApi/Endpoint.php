@@ -10,8 +10,10 @@ use Attribute;
  * Describes a controller action in the OpenAPI document.
  *
  *     #[Endpoint('List orders', 'Returns orders for the authenticated account, newest first.')]
+ *
+ * On a closure route, put it on the closure: Route::get('ping', #[Endpoint('Ping')] fn () => []).
  */
-#[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_CLASS)]
+#[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_CLASS | Attribute::TARGET_FUNCTION)]
 final readonly class Endpoint
 {
     /**
