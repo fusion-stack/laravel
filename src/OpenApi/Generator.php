@@ -168,6 +168,7 @@ final class Generator
     {
         $query = null;
         $rules = [];
+        $describes = [];
 
         foreach ($action?->getParameters() ?? [] as $parameter) {
             $class = self::className($parameter->getType());
@@ -176,7 +177,7 @@ final class Generator
                 $instance = $this->container->make($class, ['request' => $request]);
                 $query = $instance instanceof ApiQuery ? $instance->describe() : null;
             } elseif ($class !== null && is_subclass_of($class, FormRequest::class)) {
-                $rules = $this->rules($class, $request);
+                [$rules, $describes] = $this->rules($class, $request);
             }
         }
 
@@ -204,7 +205,7 @@ final class Generator
             'description' => $endpoint?->description,
             'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
             'parameters' => $parameters === [] ? null : $parameters,
-            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example),
+            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example, $describes),
             'responses' => $responses,
             'security' => $this->config->get('api.auth.enabled')
                 ? ($scopes === [] ? [new \stdClass, ['bearer' => []]] : [['bearer' => array_values(array_unique($scopes))]])
@@ -307,12 +308,13 @@ final class Generator
         }
 
         $instance = $model === null ? null : new $model;
+        $describes = $this->resourceDescribes($resource);
         $attributes = $this->resourceList($resource, 'attributes', 'toAttributes');
         $relationships = $this->resourceList($resource, 'relationships', 'toRelationships');
 
         $attributeSchema = $attributes === null
             ? ['type' => 'object']
-            : ['type' => 'object', 'properties' => $this->attributeProperties($type, array_map(fn (int|string $key, mixed $value): string => is_int($key) && is_string($value) ? $value : (string) $key, array_keys($attributes), $attributes), $instance)];
+            : ['type' => 'object', 'properties' => $this->attributeProperties($type, array_map(fn (int|string $key, mixed $value): string => is_int($key) && is_string($value) ? $value : (string) $key, array_keys($attributes), $attributes), $instance, $describes)];
 
         $relationshipProperties = [];
 
@@ -328,11 +330,12 @@ final class Generator
                 'type' => $relatedType === null ? ['type' => 'string'] : ['type' => 'string', 'const' => $this->clientName($relatedType)],
                 'id' => ['type' => 'string'],
             ]];
-            $relationshipProperties[$this->clientName($type, $relation)] = ['type' => 'object', 'properties' => ['data' => match ($toMany) {
+            $property = ['type' => 'object', 'properties' => ['data' => match ($toMany) {
                 true => ['type' => 'array', 'items' => $identifier],
                 false => ['oneOf' => [$identifier, ['type' => 'null']]],
                 null => [],
             }]];
+            $relationshipProperties[$this->clientName($type, $relation)] = isset($describes[$relation]) ? $describes[$relation]->apply($property) : $property;
         }
 
         $this->schemas[$name] = ['type' => 'object', 'required' => ['type', 'id'], 'properties' => array_filter([
@@ -391,9 +394,10 @@ final class Generator
 
     /**
      * @param  list<string>  $attributes
-     * @return array<string, array<string, mixed>|\stdClass>
+     * @param  array<string, Describe>  $describes
+     * @return array<array-key, array<array-key, mixed>|\stdClass>
      */
-    private function attributeProperties(string $type, array $attributes, ?Model $model): array
+    private function attributeProperties(string $type, array $attributes, ?Model $model, array $describes): array
     {
         $columns = [];
 
@@ -418,6 +422,10 @@ final class Generator
 
             if (($columns[$attribute]['nullable'] ?? false) === true && isset($schema['type']) && is_string($schema['type'])) {
                 $schema['type'] = [$schema['type'], 'null'];
+            }
+
+            if (isset($describes[$attribute])) {
+                $schema = $describes[$attribute]->apply($schema);
             }
 
             $properties[$this->clientName($type, $attribute)] = $schema === [] ? new \stdClass : $schema;
@@ -694,9 +702,10 @@ final class Generator
 
     /**
      * @param  array<string, mixed>  $rules
+     * @param  array<string, Describe>  $describes
      * @return array<string, mixed>
      */
-    private function requestBody(array $rules, Request $request, ?Model $example): array
+    private function requestBody(array $rules, Request $request, ?Model $example, array $describes): array
     {
         $jsonApi = array_any(array_keys($rules), fn (string $field): bool => str_starts_with($field, 'data.'));
         $type = '';
@@ -709,9 +718,11 @@ final class Generator
         }
 
         $renamed = [];
+        $described = [];
 
         foreach ($rules as $field => $fieldRules) {
             $segments = explode('.', $field);
+            $original = $segments;
 
             if ($jsonApi && in_array($segments[1] ?? null, ['attributes', 'relationships'], true) && isset($segments[2])) {
                 $segments[2] = $this->clientName($type, $segments[2], $request);
@@ -722,11 +733,24 @@ final class Generator
             $renamed[implode('.', $segments)] = $field === 'data.type' && $type !== ''
                 ? 'required|in:'.$this->clientName($type, null, $request)
                 : $fieldRules;
+
+            // A rule key, or a JSON:API attribute or relationship by its name alone.
+            if (isset($describes[$field])) {
+                $described[implode('.', $segments)] = $describes[$field];
+            } elseif ($jsonApi && in_array($original[1] ?? null, ['attributes', 'relationships'], true) && isset($original[2], $describes[$original[2]])) {
+                $described[implode('.', array_slice($segments, 0, 3))] = $describes[$original[2]];
+            }
+        }
+
+        $schema = RuleSchema::from($renamed);
+
+        foreach ($described as $path => $describe) {
+            $schema = self::describeAt($schema, explode('.', $path), $describe);
         }
 
         return ['required' => true, 'content' => [($jsonApi ? self::JSON_API : 'application/json') => [
-            'schema' => RuleSchema::from($renamed),
-            'example' => $this->downgrade($this->bodyExample($rules, $jsonApi, $example), $request),
+            'schema' => $schema,
+            'example' => $this->downgrade($this->bodyExample($rules, $jsonApi, $example, $describes), $request),
         ]]];
     }
 
@@ -735,9 +759,10 @@ final class Generator
      * it has them, others from the rules.
      *
      * @param  array<string, mixed>  $rules
+     * @param  array<string, Describe>  $describes
      * @return array<array-key, mixed>
      */
-    private function bodyExample(array $rules, bool $jsonApi, ?Model $example): array
+    private function bodyExample(array $rules, bool $jsonApi, ?Model $example, array $describes): array
     {
         $values = $example?->attributesToArray() ?? [];
         $body = [];
@@ -751,9 +776,13 @@ final class Generator
             }
 
             $attribute = $jsonApi ? (($segments[1] ?? null) === 'attributes' && count($segments) === 3 ? $segments[2] : null) : (count($segments) === 1 ? $segments[0] : null);
-            $value = $attribute !== null && array_key_exists($attribute, $values) && $values[$attribute] !== null
-                ? $values[$attribute]
-                : RuleSchema::example($fieldRules);
+            $describe = $describes[$field] ?? ($attribute === null ? null : $describes[$attribute] ?? null);
+            $value = match (true) {
+                $describe?->example !== null => $describe->example,
+                $attribute !== null && array_key_exists($attribute, $values) && $values[$attribute] !== null => $values[$attribute],
+                $describe !== null && $describe->values !== [] => array_key_first($describe->values),
+                default => RuleSchema::example($fieldRules),
+            };
 
             data_set($body, $field, $value);
         }
@@ -763,8 +792,10 @@ final class Generator
     }
 
     /**
+     * The form request's rules and the fields it describes.
+     *
      * @param  class-string<FormRequest>  $class
-     * @return array<string, mixed>
+     * @return array{array<string, mixed>, array<string, Describe>}
      */
     private function rules(string $class, Request $request): array
     {
@@ -772,11 +803,65 @@ final class Generator
             $form = $class::createFrom($request);
             $form->setContainer($this->container);
             $rules = method_exists($form, 'rules') ? $this->container->call($form->rules(...)) : [];
+            $describes = Describe::fieldsOf($form);
+        } catch (Throwable) {
+            return [[], []];
+        }
+
+        /** @var array<string, mixed> $rules */
+        $rules = is_array($rules) ? array_filter($rules, fn (mixed $value, int|string $key): bool => is_string($key), ARRAY_FILTER_USE_BOTH) : [];
+
+        return [$rules, $describes];
+    }
+
+    /**
+     * Apply a field's description to the property at a dot path of a body schema.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  list<string>  $path
+     * @return array<array-key, mixed>
+     */
+    private static function describeAt(array $schema, array $path, Describe $describe): array
+    {
+        $segment = array_shift($path);
+
+        if ($segment === null) {
+            return $describe->apply($schema);
+        }
+
+        $key = $segment === '*' ? 'items' : 'properties';
+        $children = $segment === '*' ? ['*' => $schema['items'] ?? null] : $schema['properties'] ?? null;
+
+        if (! is_array($children) || ! isset($children[$segment])) {
+            return $schema;
+        }
+
+        $child = $children[$segment];
+        $child = self::describeAt(is_array($child) ? $child : [], $path, $describe);
+
+        if ($segment === '*') {
+            $schema['items'] = $child;
+        } else {
+            $children[$segment] = $child;
+            $schema[$key] = $children;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * The fields a resource describes.
+     *
+     * @param  class-string<JsonApiResource>  $resource
+     * @return array<string, Describe>
+     */
+    private function resourceDescribes(string $resource): array
+    {
+        try {
+            return Describe::fieldsOf(new $resource(null));
         } catch (Throwable) {
             return [];
         }
-
-        return is_array($rules) ? array_filter($rules, fn (mixed $value, int|string $key): bool => is_string($key), ARRAY_FILTER_USE_BOTH) : [];
     }
 
     /**

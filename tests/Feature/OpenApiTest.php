@@ -5,6 +5,7 @@ declare(strict_types=1);
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Http\ApiRequest;
+use FusionStack\Laravel\OpenApi\Describe;
 use FusionStack\Laravel\OpenApi\Endpoint;
 use FusionStack\Laravel\OpenApi\Generator;
 use FusionStack\Laravel\OpenApi\RuleSchema;
@@ -27,8 +28,14 @@ enum OpenApiErrorCode: string
     case OrderNotCancellable = 'order_not_cancellable';
 }
 
+#[Describe('data.type', 'Always orders.')]
 final class OpenApiStoreOrderRequest extends ApiRequest
 {
+    public function describe(): array
+    {
+        return ['total' => ['example' => 4200], 'customer' => 'Who places it.'];
+    }
+
     public function rules(): array
     {
         return [
@@ -164,9 +171,19 @@ it('describes resources in each version\'s names, typed from the model\'s column
 
     expect($latest['OrdersResource']['properties']['attributes']['properties'])->toBe([
         'reference' => ['type' => 'string'],
-        'status' => ['type' => ['string', 'null']],
-        'total' => ['type' => 'integer'],
+        'status' => [
+            'type' => ['string', 'null'],
+            'description' => 'Where the order is.',
+            'enum' => ['pending', 'paid', 'shipped'],
+            'x-enumDescriptions' => ['pending' => 'Awaiting payment', 'paid' => 'Paid, not shipped', 'shipped' => 'On its way'],
+        ],
+        // describe() wins over the attribute.
+        'total' => ['type' => 'integer', 'description' => 'In pence.'],
     ])
+        ->and($latest['OrdersResource']['properties']['relationships']['properties']['customer']['description'])->toBe('Who placed it.')
+        // Older versions describe the same fields under their old names.
+        ->and($old['OrdersResource']['properties']['attributes']['properties']['amount']['description'])->toBe('In pence.')
+        ->and($old['OrdersResource']['properties']['relationships']['properties']['buyer']['description'])->toBe('Who placed it.')
         ->and($latest['OrdersResource']['properties']['relationships']['properties']['customer']['properties']['data']['oneOf'][0]['properties']['type'])
         ->toBe(['type' => 'string', 'const' => 'customers'])
         ->and(array_keys($old['OrdersResource']['properties']['attributes']['properties']))->toBe(['reference', 'status', 'amount'])
@@ -201,11 +218,14 @@ it('turns form request rules into a request body in each version\'s names', func
     $old = $schema('2026-01-01');
 
     expect($latest['required'])->toBe(['type', 'attributes', 'relationships'])
-        ->and($latest['properties']['type'])->toBe(['enum' => ['orders']])
+        ->and($latest['properties']['type'])->toBe(['enum' => ['orders'], 'description' => 'Always orders.'])
+        ->and($latest['properties']['relationships']['properties']['customer']['description'])->toBe('Who places it.')
+        ->and($old['properties']['relationships']['properties']['buyer']['description'])->toBe('Who places it.')
+        ->and($old['properties']['attributes']['properties']['amount']['examples'])->toBe([4200])
         ->and($latest['properties']['attributes'])->toBe([
             'type' => 'object',
             'properties' => [
-                'total' => ['minimum' => 0, 'type' => 'integer'],
+                'total' => ['minimum' => 0, 'type' => 'integer', 'examples' => [4200]],
                 'status' => ['maxLength' => 20, 'type' => ['string', 'null']],
             ],
             'required' => ['total'],
@@ -295,12 +315,13 @@ it('shows examples made with the model factory, in each version\'s shapes', func
         // Request bodies take the factory's values, and the rules' for fields it has no value for.
         ->and($body($latest))->toBe(['data' => [
             'type' => 'orders',
-            'attributes' => ['total' => $order['attributes']['total'], 'status' => $order['attributes']['status']],
+            // A described example wins over the factory's value.
+            'attributes' => ['total' => 4200, 'status' => $order['attributes']['status']],
             'relationships' => ['customer' => ['data' => ['id' => '1']]],
         ]])
         ->and($body($old))->toEqual(['data' => [
             'type' => 'orders',
-            'attributes' => ['status' => $order['attributes']['status'], 'amount' => $order['attributes']['total']],
+            'attributes' => ['status' => $order['attributes']['status'], 'amount' => 4200],
             'relationships' => ['buyer' => ['data' => ['id' => '1']]],
         ]])
         // The same document every time, without saving anything.
