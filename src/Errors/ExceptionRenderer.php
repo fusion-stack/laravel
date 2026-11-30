@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Validator;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -72,12 +73,33 @@ final readonly class ExceptionRenderer
         $errors = [];
 
         foreach ($e->validator->errors()->messages() as $field => $messages) {
+            $name = $e->validator instanceof Validator ? $e->validator->getDisplayableAttribute($field) : null;
+
             foreach ($messages as $message) {
-                $errors[] = $this->error(ApiErrorCode::ValidationFailed, $e->status, $message, $this->source($field, $request));
+                $detail = $name === null ? $message : self::withoutFieldName($message, $name);
+                $errors[] = $this->error(ApiErrorCode::ValidationFailed, $e->status, $detail, $this->source($field, $request));
             }
         }
 
         return $errors;
+    }
+
+    /**
+     * Replace the field's name in a validation message with "this field", so "The email field is
+     * required." becomes "This field is required.". The pointer says which field; the message
+     * must not name it, because the name differs between API versions.
+     */
+    private static function withoutFieldName(string $message, string $name): string
+    {
+        $name = preg_quote($name, '/');
+
+        // Laravel's messages name the field as "The :attribute", so only that form is replaced:
+        // the same word elsewhere, as in "a valid email address", is not the field's name.
+        return preg_replace_callback(
+            '/\b(the) '.$name.'(?: field)?(?!\w)/i',
+            fn (array $match): string => ($match[1][0] === 'T' ? 'This' : 'this').' field',
+            $message,
+        ) ?? $message;
     }
 
     /**

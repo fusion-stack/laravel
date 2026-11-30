@@ -100,7 +100,7 @@ it('returns one error per validation message', function (): void {
 
     $this->postJson('boom', [])->assertStatus(422)
         ->assertJsonCount(2, 'errors')
-        ->assertJsonPath('errors.0.detail', 'The email field is required.')
+        ->assertJsonPath('errors.0.detail', 'This field is required.')
         ->assertJsonPath('errors.1.source.pointer', '/name');
 });
 
@@ -188,3 +188,16 @@ it('only renders requests matching the configured paths', function (): void {
     $this->getJson('v1/boom')->assertJsonPath('errors.0.code', 'conflict');
     $this->getJson('web/boom')->assertStatus(409)->assertJsonMissingPath('errors')->assertJsonPath('message', 'Clash');
 });
+
+it('leaves field names out of validation messages', function (array $rules, array $body, array $attributes, string $detail): void {
+    throwing(function (Request $request) use ($rules, $attributes) {
+        $request->validate($rules, [], $attributes);
+    }, 'post');
+
+    $this->postJson('boom', $body)->assertStatus(422)->assertJsonPath('errors.0.detail', $detail);
+})->with([
+    'nested JSON:API field' => [['data.attributes.full_name' => 'required'], [], [], 'This field is required.'],
+    'rule without "field"' => [['email' => 'email'], ['email' => 'nope'], [], 'This field must be a valid email address.'],
+    'rule with a parameter' => [['name' => 'min:3'], ['name' => 'ab'], [], 'This field must be at least 3 characters.'],
+    'custom attribute name' => [['email' => 'required'], [], ['email' => 'email address'], 'This field is required.'],
+]);
