@@ -88,3 +88,14 @@ it('rejects change classes that are not version changes', function (): void {
     $this->withoutExceptionHandling();
     $this->getJson('empty');
 })->throws(InvalidArgumentException::class, 'is not a FusionStack\Laravel\Versioning\VersionChange class');
+
+it('applies unreleased changes to every released version but does not resolve them', function (): void {
+    config(['api.versions.latest' => '2026-06-01']);
+
+    // 2026-11-30 is now unreleased: the code speaks display_name, released clients see full_name.
+    $this->postJson('customers', customerPayload('full_name'), ['Api-Version' => '2026-06-01'])
+        ->assertJsonPath('data.attributes.full_name', 'Ada');
+    $this->postJson('customers', customerPayload('display_name'), ['Api-Version' => '2026-11-30'])
+        ->assertStatus(400)
+        ->assertJsonPath('errors.0.code', 'invalid_api_version');
+});

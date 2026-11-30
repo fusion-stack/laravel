@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel;
 
+use FusionStack\Laravel\Console\ListVersionsCommand;
+use FusionStack\Laravel\Console\MakeVersionChangeCommand;
+use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
@@ -65,6 +68,12 @@ final class ApiServiceProvider extends ServiceProvider
         });
 
         if ($this->app->runningInConsole()) {
+            $this->commands([
+                ListVersionsCommand::class,
+                MakeVersionChangeCommand::class,
+                ReleaseVersionCommand::class,
+            ]);
+
             $this->publishes([
                 __DIR__.'/../config/api.php' => $this->app->configPath('api.php'),
             ], 'fusion-stack-config');

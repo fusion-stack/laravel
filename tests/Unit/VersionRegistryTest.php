@@ -27,7 +27,8 @@ it('rejects invalid version config', function (array $config, string $message): 
     'no latest' => [['latest' => null], 'Set api.versions.latest'],
     'malformed version' => [['latest' => '2026-11-30', 'changes' => ['2026-6-1' => []]], '[2026-6-1] is not a valid API version'],
     'two names on one date' => [['latest' => '2027-01-15.atlas', 'changes' => ['2027-01-15.borealis' => []]], 'share a date'],
-    'change after latest' => [['latest' => '2026-11-30', 'changes' => ['2027-01-15' => []]], 'newer than the latest version'],
+    'default after latest' => [['latest' => '2026-11-30', 'default' => '2027-01-15'], 'newer than the latest version'],
+    'retired after latest' => [['latest' => '2026-11-30', 'retired' => ['2027-01-15']], 'newer than the latest version'],
     'retired default' => [['latest' => '2026-11-30', 'default' => '2026-06-01', 'retired' => ['2026-06-01']], 'cannot be retired'],
     'retired latest' => [['latest' => '2026-11-30', 'retired' => ['2026-11-30']], 'cannot be retired'],
 ]);

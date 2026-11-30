@@ -11,11 +11,15 @@ use InvalidArgumentException;
  *
  * Known versions are `latest`, `default`, every key of `changes` (a version with only additive
  * changes is registered with an empty list) and every entry of `retired`.
+ *
+ * Changes registered for a version newer than `latest` are unreleased: clients cannot request
+ * that version yet, but its changes already apply to every released version, because the
+ * application code already speaks the new shape. `api:version:release` makes it the latest.
  */
 final readonly class VersionRegistry
 {
     /**
-     * @param  array<string, ApiVersion>  $versions  Keyed by date, oldest first.
+     * @param  array<string, ApiVersion>  $versions  Keyed by date, oldest first, including unreleased versions.
      * @param  array<string, true>  $retired  Keyed by date.
      * @param  array<string, list<class-string<VersionChange>>>  $changes  Keyed by the date of the version that introduced them, oldest first.
      */
@@ -46,6 +50,12 @@ final readonly class VersionRegistry
         $changes = array_map($parse, array_keys($changeConfig));
         $retired = array_map($parse, is_array($config['retired'] ?? null) ? $config['retired'] : []);
 
+        foreach ([$default, ...$retired] as $version) {
+            if ($version->date > $latest->date) {
+                throw new InvalidArgumentException("API version [{$version}] is newer than the latest version [{$latest}].");
+            }
+        }
+
         $versions = [];
 
         foreach ([$latest, $default, ...$changes, ...$retired] as $version) {
@@ -53,10 +63,6 @@ final readonly class VersionRegistry
 
             if ($existing !== null && $existing->name !== $version->name) {
                 throw new InvalidArgumentException("API versions [{$existing}] and [{$version}] share a date. Each date can have only one version.");
-            }
-
-            if ($version->date > $latest->date) {
-                throw new InvalidArgumentException("API version [{$version}] is newer than the latest version [{$latest}].");
             }
 
             $versions[$version->date] = $version;
@@ -107,22 +113,53 @@ final readonly class VersionRegistry
     }
 
     /**
-     * Find the registered version for a requested one. A request for a date matches the version on
+     * Find the released version for a requested one. A request for a date matches the version on
      * that date; a request that also names a release must name the same release.
      */
     public function find(ApiVersion $requested): ?ApiVersion
     {
         $version = $this->versions[$requested->date] ?? null;
 
-        if ($version === null || ($requested->name !== null && $requested->name !== $version->name)) {
+        if ($version === null
+            || $this->isUnreleased($version)
+            || ($requested->name !== null && $requested->name !== $version->name)) {
             return null;
         }
 
         return $version;
     }
 
+    /**
+     * Find any known version, released or not, by date.
+     */
+    public function findByDate(string $date): ?ApiVersion
+    {
+        return $this->versions[$date] ?? null;
+    }
+
     public function isRetired(ApiVersion $version): bool
     {
         return isset($this->retired[$version->date]);
+    }
+
+    public function isUnreleased(ApiVersion $version): bool
+    {
+        return $version->date > $this->latest->date;
+    }
+
+    /**
+     * Every known version with the changes it introduced, newest first.
+     *
+     * @return list<array{version: ApiVersion, changes: list<class-string<VersionChange>>}>
+     */
+    public function history(): array
+    {
+        $history = [];
+
+        foreach (array_reverse($this->versions) as $date => $version) {
+            $history[] = ['version' => $version, 'changes' => $this->changes[$date] ?? []];
+        }
+
+        return $history;
     }
 }
