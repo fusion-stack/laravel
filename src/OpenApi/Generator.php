@@ -658,13 +658,13 @@ final class Generator
 
         if ($query['includes'] !== []) {
             $includes = array_map(fn (string $path): string => $this->clientPath($query['model'], $type, $path, $request), $query['includes']);
-            $parameters[] = $this->queryParameter('include', 'Related resources to include, comma-separated. Allowed: '.$list($includes).'. Nested paths include their parents.');
+            $parameters[] = $this->queryParameter('include', 'Related resources to include, comma-separated. Allowed: '.$list($includes).'. Nested paths include their parents.', self::withParents($includes));
         }
 
         foreach ($query['fields'] as $fieldsType => $fields) {
             $clientType = $this->clientName($fieldsType, null, $request);
             $names = array_map(fn (string $field): string => $this->clientName($fieldsType, $field, $request), $fields);
-            $parameters[] = $this->queryParameter("fields[{$clientType}]", "Only these fields of {$clientType}, comma-separated: ".$list($names).'.');
+            $parameters[] = $this->queryParameter("fields[{$clientType}]", "Only these fields of {$clientType}, comma-separated: ".$list($names).'.', $names);
         }
 
         if ($collection) {
@@ -684,6 +684,7 @@ final class Generator
                             'in' => "Only results whose {$clientName} is one of these comma-separated values.",
                             default => "Only results whose {$clientName} is {$operator} the value.",
                         }.($described === null ? '' : " {$described}"),
+                        $operator === 'in' ? [] : null,
                     );
                 }
             }
@@ -691,7 +692,7 @@ final class Generator
             if ($query['sorts'] !== []) {
                 $sorts = array_map(fn (string $sort): string => $this->clientName($type, $sort, $request), $query['sorts']);
                 $default = $query['default_sort'] === '' ? 'by ID' : 'by '.$query['default_sort'];
-                $parameters[] = $this->queryParameter('sort', 'Comma-separated fields, `-` for descending. Allowed: '.$list($sorts).". Defaults to {$default}.");
+                $parameters[] = $this->queryParameter('sort', 'Comma-separated fields, `-` for descending. Allowed: '.$list($sorts).". Defaults to {$default}.", [...$sorts, ...array_map(fn (string $sort): string => "-{$sort}", $sorts)]);
             }
 
             $max = $this->config->get('api.query.max_page_size', 100);
@@ -711,11 +712,43 @@ final class Generator
     }
 
     /**
+     * Include paths and their parents, which are allowed too: `customer.orders` adds `customer`.
+     *
+     * @param  list<string>  $paths
+     * @return list<string>
+     */
+    private static function withParents(array $paths): array
+    {
+        $all = [];
+
+        foreach ($paths as $path) {
+            $segments = explode('.', $path);
+
+            foreach (array_keys($segments) as $i) {
+                $all[] = implode('.', array_slice($segments, 0, $i + 1));
+            }
+        }
+
+        return array_values(array_unique($all));
+    }
+
+    /**
+     * A query parameter. With $values it is a comma-separated list, described the standard way
+     * (an array in form style, not exploded) so generators can type it; an empty $values allows
+     * any items.
+     *
+     * @param  list<string>|null  $values
      * @return array<string, mixed>
      */
-    private function queryParameter(string $name, string $description): array
+    private function queryParameter(string $name, string $description, ?array $values = null): array
     {
-        return ['name' => $name, 'in' => 'query', 'description' => $description, 'schema' => ['type' => 'string']];
+        if ($values === null) {
+            return ['name' => $name, 'in' => 'query', 'description' => $description, 'schema' => ['type' => 'string']];
+        }
+
+        $items = $values === [] ? ['type' => 'string'] : ['type' => 'string', 'enum' => $values];
+
+        return ['name' => $name, 'in' => 'query', 'description' => $description, 'style' => 'form', 'explode' => false, 'schema' => ['type' => 'array', 'items' => $items]];
     }
 
     /**

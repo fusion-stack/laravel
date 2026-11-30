@@ -216,6 +216,7 @@ it('documents ApiQuery parameters in each version\'s names', function (): void {
     $old = openApi('2026-01-01')['paths']['/orders']['get'];
     $include = fn (array $operation): string => collect($operation['parameters'])->firstWhere('name', 'include')['description'];
     $sort = fn (array $operation): string => collect($operation['parameters'])->firstWhere('name', 'sort')['description'];
+    $param = fn (array $operation, string $name): array => collect($operation['parameters'])->firstWhere('name', $name);
 
     expect(parameterNames($latest))->toContain('fields[orders]', 'fields[customers]', 'filter[status]', 'filter[status][in]', 'filter[total][gte]', 'page[after]', 'Api-Version')
         ->and(parameterNames($old))->toContain('fields[clients]', 'filter[amount][gte]')
@@ -223,6 +224,13 @@ it('documents ApiQuery parameters in each version\'s names', function (): void {
         ->and($include($latest))->toContain('customer.orders')
         ->and($include($old))->toContain('buyer.orders')
         ->and($sort($old))->toContain('amount, reference')
+        // Lists are arrays in form style, so generators can type them; enums in the version's names.
+        ->and($param($old, 'sort'))->toMatchArray(['style' => 'form', 'explode' => false])
+        ->and($param($old, 'sort')['schema']['items']['enum'])->toContain('amount', '-amount', 'reference')->not->toContain('total', '-total')
+        ->and($param($old, 'include')['schema']['items']['enum'])->toContain('buyer', 'buyer.orders')->not->toContain('customer')
+        ->and($param($old, 'fields[clients]')['schema']['items']['enum'])->toContain('orders')
+        ->and($param($latest, 'filter[status][in]')['schema'])->toBe(['type' => 'array', 'items' => ['type' => 'string']])
+        ->and($param($latest, 'filter[status]')['schema'])->toBe(['type' => 'string'])
         ->and($latest['summary'])->toBe('List orders')
         ->and($latest['tags'])->toBe(['sales'])
         // A single resource takes include and fields, but not filters, sorts or pages.
