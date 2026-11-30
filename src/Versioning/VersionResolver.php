@@ -94,9 +94,37 @@ final readonly class VersionResolver
     {
         $route = $request->route();
         $name = is_object($route) ? $route->getName() : null;
+        [$problem, $introduced] = $this->routeProblem($name, $version) ?? [null, null];
 
+        if ($problem === 'missing') {
+            throw new NotFoundHttpException("The route {$request->path()} could not be found.");
+        }
+
+        if ($problem === 'unavailable' && $introduced !== null) {
+            throw new ApiException(
+                ApiErrorCode::EndpointUnavailableForVersion,
+                "{$request->method()} /{$request->path()} is not available in API version {$version}. Upgrade to {$introduced} or later to use it.",
+                meta: ['minimum_version' => (string) $introduced, 'latest_version' => (string) $this->registry->latest],
+                links: $this->upgradeGuideUrl === null ? [] : ['about' => $this->upgradeGuideUrl],
+            );
+        }
+    }
+
+    /**
+     * Whether a route, by name, can be used in the version.
+     */
+    public function routeExists(?string $name, ApiVersion $version): bool
+    {
+        return $this->routeProblem($name, $version) === null;
+    }
+
+    /**
+     * @return array{'missing'|'unavailable', ApiVersion|null}|null
+     */
+    private function routeProblem(?string $name, ApiVersion $version): ?array
+    {
         if ($name === null) {
-            return;
+            return null;
         }
 
         foreach ($this->registry->changes() as $date => $classes) {
@@ -106,21 +134,16 @@ final readonly class VersionResolver
                 $change = new $class;
 
                 if (($older && self::matches($change->addedRoutes, $name)) || (! $older && self::matches($change->removedRoutes, $name))) {
-                    throw new NotFoundHttpException("The route {$request->path()} could not be found.");
+                    return ['missing', null];
                 }
 
                 if ($older && self::matches($change->unavailableToOlderVersions, $name)) {
-                    $introduced = $this->registry->findByDate($date);
-
-                    throw new ApiException(
-                        ApiErrorCode::EndpointUnavailableForVersion,
-                        "{$request->method()} /{$request->path()} is not available in API version {$version}. Upgrade to {$introduced} or later to use it.",
-                        meta: ['minimum_version' => (string) $introduced, 'latest_version' => (string) $this->registry->latest],
-                        links: $this->upgradeGuideUrl === null ? [] : ['about' => $this->upgradeGuideUrl],
-                    );
+                    return ['unavailable', $this->registry->findByDate($date)];
                 }
             }
         }
+
+        return null;
     }
 
     /**

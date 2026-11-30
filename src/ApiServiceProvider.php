@@ -10,6 +10,7 @@ use FusionStack\Laravel\Caching\ResponseCacheDriver;
 use FusionStack\Laravel\Console\CreateApiKeyCommand;
 use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
+use FusionStack\Laravel\Console\OpenApiCommand;
 use FusionStack\Laravel\Console\PinApiKeyCommand;
 use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Console\VersionUsageCommand;
@@ -167,6 +168,7 @@ final class ApiServiceProvider extends ServiceProvider
             $this->commands([
                 CreateApiKeyCommand::class,
                 ListVersionsCommand::class,
+                OpenApiCommand::class,
                 PinApiKeyCommand::class,
                 VersionUsageCommand::class,
                 MakeVersionChangeCommand::class,

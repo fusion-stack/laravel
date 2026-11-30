@@ -1,0 +1,904 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FusionStack\Laravel\OpenApi;
+
+use BackedEnum;
+use Closure;
+use FusionStack\Laravel\Auth\RequiresScope;
+use FusionStack\Laravel\Errors\ApiErrorCode;
+use FusionStack\Laravel\Errors\ExceptionRenderer;
+use FusionStack\Laravel\Http\RouteAttributes;
+use FusionStack\Laravel\Query\ApiQuery;
+use FusionStack\Laravel\Versioning\ApiVersion;
+use FusionStack\Laravel\Versioning\LegacyAction;
+use FusionStack\Laravel\Versioning\ResponseContext;
+use FusionStack\Laravel\Versioning\Transformer;
+use FusionStack\Laravel\Versioning\VersionRegistry;
+use FusionStack\Laravel\Versioning\VersionResolver;
+use Illuminate\Contracts\Config\Repository;
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\Eloquent\Attributes\UseResource;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\ResourceCollection;
+use Illuminate\Http\Resources\JsonApi\JsonApiResource;
+use Illuminate\Routing\Route;
+use Illuminate\Routing\Router;
+use Illuminate\Support\Str;
+use ReflectionClass;
+use ReflectionFunction;
+use ReflectionFunctionAbstract;
+use ReflectionMethod;
+use ReflectionNamedType;
+use Throwable;
+
+/**
+ * Builds an OpenAPI 3.1 document for the routes in the `fusion-stack` middleware group, as one
+ * version of the API sees them. It reads what the package already knows: JsonApiResource
+ * fields typed from the model's casts and columns, ApiQuery includes, fieldsets, filters, sorts
+ * and pagination, FormRequest rules, #[RequiresScope], #[Endpoint] and the error codes. For an
+ * older version, routes it does not have are left out, frozen routes use their legacy action,
+ * and every type, field and query parameter name passes through the version changes.
+ */
+final class Generator
+{
+    private const string JSON_API = ExceptionRenderer::CONTENT_TYPE;
+
+    private ?ApiVersion $version = null;
+
+    /** @var array<string, array<string, mixed>> */
+    private array $schemas = [];
+
+    /** @var array<string, true> */
+    private array $operationIds = [];
+
+    /** @var array<string, true> Schemas built with their model, so typed from its columns and casts. */
+    private array $typed = [];
+
+    public function __construct(
+        private readonly Router $router,
+        private readonly Container $container,
+        private readonly Repository $config,
+    ) {}
+
+    /**
+     * @param  ?ApiVersion  $version  Null while versioning is off.
+     * @return array<string, mixed>
+     */
+    public function generate(?ApiVersion $version): array
+    {
+        $this->version = $version;
+        $this->schemas = [];
+        $this->operationIds = [];
+        $this->typed = [];
+        $paths = [];
+
+        foreach ($this->router->getRoutes()->getRoutes() as $route) {
+            if (! in_array('fusion-stack', $route->gatherMiddleware(), true)) {
+                continue;
+            }
+
+            $request = $this->request($route);
+
+            if ($version !== null && ! $this->container->make(VersionResolver::class)->routeExists($route->getName(), $version)) {
+                continue;
+            }
+
+            $action = $this->action($route, $request);
+            $endpoint = $this->endpoint($route, $request);
+
+            if ($endpoint?->hidden === true) {
+                continue;
+            }
+
+            $path = '/'.ltrim(str_replace('?}', '}', $route->uri()), '/');
+
+            foreach (array_diff($route->methods(), ['HEAD']) as $method) {
+                $paths[$path][strtolower($method)] = $this->operation($route, $request, $method, $path, $action, $endpoint);
+            }
+        }
+
+        ksort($paths);
+        ksort($this->schemas);
+
+        return [
+            'openapi' => '3.1.0',
+            'info' => $this->info(),
+            'servers' => $this->config->get('api.openapi.servers') ?? [['url' => $this->config->get('app.url', 'http://localhost')]],
+            'paths' => $paths === [] ? new \stdClass : $paths,
+            'components' => array_filter([
+                'schemas' => [...$this->errorSchemas(), ...$this->schemas],
+                'responses' => ['Error' => [
+                    'description' => 'An error, in the JSON:API error format.',
+                    'content' => [self::JSON_API => ['schema' => ['$ref' => '#/components/schemas/ErrorDocument']]],
+                ]],
+                'securitySchemes' => $this->config->get('api.auth.enabled') ? ['bearer' => [
+                    'type' => 'http',
+                    'scheme' => 'bearer',
+                    'description' => 'An API key (`fs_live_…`) or a token from another configured guard.',
+                ]] : null,
+            ]),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function info(): array
+    {
+        $title = $this->config->get('api.openapi.title') ?? $this->config->get('app.name', 'API');
+        $info = array_filter([
+            'title' => is_string($title) ? $title : 'API',
+            'description' => $this->config->get('api.openapi.description'),
+            'version' => $this->version === null ? $this->config->string('api.openapi.version', '1.0.0') : (string) $this->version,
+        ], fn (mixed $value): bool => $value !== null);
+
+        $deprecation = $this->version === null ? null : $this->container->make(VersionRegistry::class)->deprecation($this->version);
+
+        if ($deprecation !== null) {
+            $info['x-deprecated'] = true;
+
+            if ($deprecation->sunset !== null) {
+                $info['x-sunset'] = $deprecation->sunset->format('Y-m-d');
+            }
+        }
+
+        return $info;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function operation(Route $route, Request $request, string $method, string $path, ?ReflectionFunctionAbstract $action, ?Endpoint $endpoint): array
+    {
+        $query = null;
+        $rules = [];
+
+        foreach ($action?->getParameters() ?? [] as $parameter) {
+            $class = self::className($parameter->getType());
+
+            if ($class !== null && is_subclass_of($class, ApiQuery::class)) {
+                $instance = $this->container->make($class, ['request' => $request]);
+                $query = $instance instanceof ApiQuery ? $instance->describe() : null;
+            } elseif ($class !== null && is_subclass_of($class, FormRequest::class)) {
+                $rules = $this->rules($class, $request);
+            }
+        }
+
+        [$resource, $collection] = $this->responseResource($action, $endpoint, $query);
+        $model = $query['model'] ?? null;
+        $status = $endpoint->status ?? ($method === 'POST' && $resource !== null && ! $collection && $route->parameterNames() === [] ? 201 : 200);
+        $scopes = array_map(fn (RequiresScope $scope): string => $scope->scope, $this->attributes($route, $request, RequiresScope::class));
+
+        $parameters = [
+            ...array_map(fn (string $name): array => ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']], array_values(array_filter($route->parameterNames(), is_string(...)))),
+            ...($query === null ? [] : $this->queryParameters($query, $request, $collection)),
+            ...$this->headerParameters($method),
+        ];
+
+        $responses = [(string) $status => $this->successResponse($status, $resource, $model, $collection)];
+
+        foreach ($this->errorStatuses($method, $route, $query !== null, $rules !== [], $scopes !== []) as $error) {
+            $responses[(string) $error] = ['$ref' => '#/components/responses/Error'];
+        }
+
+        return array_filter([
+            'operationId' => $this->operationId($route, $method, $path),
+            'summary' => $endpoint->summary ?? Str::of($method.' '.$path)->toString(),
+            'description' => $endpoint?->description,
+            'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
+            'parameters' => $parameters === [] ? null : $parameters,
+            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request),
+            'responses' => $responses,
+            'security' => $this->config->get('api.auth.enabled')
+                ? ($scopes === [] ? [new \stdClass, ['bearer' => []]] : [['bearer' => array_values(array_unique($scopes))]])
+                : null,
+            'x-required-scopes' => $scopes === [] ? null : array_values(array_unique($scopes)),
+        ], fn (mixed $value): bool => $value !== null);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $query
+     * @return array{?class-string<JsonApiResource>, bool}
+     */
+    private function responseResource(?ReflectionFunctionAbstract $action, ?Endpoint $endpoint, ?array $query): array
+    {
+        $returns = self::className($action?->getReturnType());
+        $resource = $endpoint?->resource;
+        $collection = $returns !== null && is_a($returns, ResourceCollection::class, true);
+
+        if ($resource === null && $returns !== null && is_subclass_of($returns, JsonApiResource::class)) {
+            $resource = $returns;
+        }
+
+        if ($resource === null && $collection && is_string($query['model'] ?? null)) {
+            $resource = $this->resourceFor($query['model']);
+        }
+
+        return [$resource !== null && is_a($resource, JsonApiResource::class, true) ? $resource : null, $collection];
+    }
+
+    /**
+     * @param  ?class-string<JsonApiResource>  $resource
+     * @return array<string, mixed>
+     */
+    private function successResponse(int $status, ?string $resource, mixed $model, bool $collection): array
+    {
+        if ($status === 204) {
+            return ['description' => 'No content.'];
+        }
+
+        if ($resource === null) {
+            return ['description' => 'Success.', 'content' => ['application/json' => ['schema' => ['type' => 'object']]]];
+        }
+
+        $model = is_string($model) && is_subclass_of($model, Model::class) ? $model : null;
+        $ref = $this->resourceSchema($resource, $model);
+        $included = $this->includedRefs($resource, $model, $ref);
+        $document = ['type' => 'object', 'required' => ['data'], 'properties' => [
+            'data' => $collection ? ['type' => 'array', 'items' => ['$ref' => $ref]] : ['$ref' => $ref],
+        ]];
+
+        if ($included !== []) {
+            $document['properties']['included'] = ['type' => 'array', 'items' => count($included) === 1 ? ['$ref' => $included[0]] : ['oneOf' => array_map(fn (string $ref): array => ['$ref' => $ref], $included)]];
+        }
+
+        if ($collection) {
+            $link = ['type' => ['string', 'null'], 'format' => 'uri'];
+            $document['properties']['links'] = ['type' => 'object', 'properties' => ['first' => $link, 'prev' => $link, 'next' => $link, 'last' => $link]];
+            $document['properties']['meta'] = ['type' => 'object', 'properties' => ['page' => ['type' => 'object', 'properties' => [
+                'size' => ['type' => 'integer'], 'number' => ['type' => 'integer'], 'total' => ['type' => 'integer'],
+            ]]]];
+        }
+
+        return ['description' => $collection ? 'A page of resources.' : 'The resource.', 'content' => [self::JSON_API => ['schema' => $document]]];
+    }
+
+    /**
+     * Register the schema for a resource and return its reference.
+     *
+     * @param  class-string<JsonApiResource>  $resource
+     * @param  ?class-string<Model>  $model
+     */
+    private function resourceSchema(string $resource, ?string $model): string
+    {
+        $type = $this->resourceType($resource, $model);
+        $clientType = $this->clientName($type);
+        $name = Str::studly(str_replace(['-', '.'], '_', $clientType)).'Resource';
+        $ref = "#/components/schemas/{$name}";
+
+        // A route that knows the model rebuilds a schema an earlier route built without it.
+        if (isset($this->schemas[$name]) && ($model === null || isset($this->typed[$name]))) {
+            return $ref;
+        }
+
+        $this->schemas[$name] = [];
+
+        if ($model !== null) {
+            $this->typed[$name] = true;
+        }
+
+        $instance = $model === null ? null : new $model;
+        $attributes = $this->resourceList($resource, 'attributes', 'toAttributes');
+        $relationships = $this->resourceList($resource, 'relationships', 'toRelationships');
+
+        $attributeSchema = $attributes === null
+            ? ['type' => 'object']
+            : ['type' => 'object', 'properties' => $this->attributeProperties($type, array_map(fn (int|string $key, mixed $value): string => is_int($key) && is_string($value) ? $value : (string) $key, array_keys($attributes), $attributes), $instance)];
+
+        $relationshipProperties = [];
+
+        foreach ($relationships ?? [] as $key => $value) {
+            $relation = is_int($key) ? (is_string($value) ? $value : null) : (string) $key;
+
+            if ($relation === null) {
+                continue;
+            }
+
+            [$relatedType, $toMany] = $this->relationshipTarget($instance, $relation, is_int($key) ? null : $value);
+            $identifier = ['type' => 'object', 'required' => ['type', 'id'], 'properties' => [
+                'type' => $relatedType === null ? ['type' => 'string'] : ['type' => 'string', 'const' => $this->clientName($relatedType)],
+                'id' => ['type' => 'string'],
+            ]];
+            $relationshipProperties[$this->clientName($type, $relation)] = ['type' => 'object', 'properties' => ['data' => match ($toMany) {
+                true => ['type' => 'array', 'items' => $identifier],
+                false => ['oneOf' => [$identifier, ['type' => 'null']]],
+                null => [],
+            }]];
+        }
+
+        $this->schemas[$name] = ['type' => 'object', 'required' => ['type', 'id'], 'properties' => array_filter([
+            'type' => ['type' => 'string', 'const' => $clientType],
+            'id' => ['type' => 'string'],
+            'attributes' => $attributeSchema,
+            'relationships' => $relationships === null ? ['type' => 'object'] : ($relationshipProperties === [] ? null : ['type' => 'object', 'properties' => $relationshipProperties]),
+            'links' => ['type' => 'object'],
+            'meta' => ['type' => 'object'],
+        ])];
+
+        return $ref;
+    }
+
+    /**
+     * References to the resources a document can include: those reachable through relationships.
+     *
+     * @param  class-string<JsonApiResource>  $resource
+     * @param  ?class-string<Model>  $model
+     * @param  array<string, true>  $seen
+     * @return list<string>
+     */
+    private function includedRefs(string $resource, ?string $model, string $self, array &$seen = []): array
+    {
+        $key = $resource.'|'.$model;
+
+        if (isset($seen[$key])) {
+            return [];
+        }
+
+        $seen[$key] = true;
+        $refs = [];
+        $instance = $model === null ? null : new $model;
+
+        foreach ($this->resourceList($resource, 'relationships', 'toRelationships') ?? [] as $relationKey => $value) {
+            $relation = is_int($relationKey) ? (is_string($value) ? $value : null) : (string) $relationKey;
+            $related = $relation === null || $instance === null ? null : $this->relation($instance, $relation)?->getRelated();
+            $relatedResource = ! is_int($relationKey) && is_string($value) && is_subclass_of($value, JsonApiResource::class)
+                ? $value
+                : ($related === null ? null : $this->resourceFor($related::class));
+
+            if ($relatedResource === null) {
+                continue;
+            }
+
+            $relatedModel = $related === null ? null : $related::class;
+            $refs[] = $this->resourceSchema($relatedResource, $relatedModel);
+            array_push($refs, ...$this->includedRefs($relatedResource, $relatedModel, $self, $seen));
+        }
+
+        $refs = array_values(array_unique($refs));
+        sort($refs);
+
+        return $refs;
+    }
+
+    /**
+     * @param  list<string>  $attributes
+     * @return array<string, array<string, mixed>|\stdClass>
+     */
+    private function attributeProperties(string $type, array $attributes, ?Model $model): array
+    {
+        $columns = [];
+
+        if ($model !== null) {
+            try {
+                foreach ($model->getConnection()->getSchemaBuilder()->getColumns($model->getTable()) as $column) {
+                    $columns[$column['name']] = $column;
+                }
+            } catch (Throwable) {
+                // Without a database the attributes stay untyped.
+            }
+        }
+
+        $casts = $model?->getCasts() ?? [];
+        $properties = [];
+
+        foreach ($attributes as $attribute) {
+            $schema = self::castSchema($casts[$attribute] ?? null)
+                ?? (in_array($attribute, [$model?->getCreatedAtColumn(), $model?->getUpdatedAtColumn()], true) ? ['type' => 'string', 'format' => 'date-time'] : null)
+                ?? self::columnSchema($columns[$attribute]['type_name'] ?? null)
+                ?? [];
+
+            if (($columns[$attribute]['nullable'] ?? false) === true && isset($schema['type']) && is_string($schema['type'])) {
+                $schema['type'] = [$schema['type'], 'null'];
+            }
+
+            $properties[$this->clientName($type, $attribute)] = $schema === [] ? new \stdClass : $schema;
+        }
+
+        return $properties;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function castSchema(mixed $cast): ?array
+    {
+        if (! is_string($cast)) {
+            return null;
+        }
+
+        if (enum_exists($cast) && is_subclass_of($cast, BackedEnum::class)) {
+            $values = array_map(fn (BackedEnum $case): int|string => $case->value, $cast::cases());
+
+            return ['type' => is_int($values[0] ?? '') ? 'integer' : 'string', 'enum' => $values];
+        }
+
+        return match (Str::before(strtolower($cast), ':')) {
+            'int', 'integer', 'timestamp' => ['type' => 'integer'],
+            'real', 'float', 'double', 'decimal' => ['type' => 'number'],
+            'bool', 'boolean' => ['type' => 'boolean'],
+            'string', 'encrypted', 'hashed' => ['type' => 'string'],
+            'date', 'datetime', 'immutable_date', 'immutable_datetime' => ['type' => 'string', 'format' => 'date-time'],
+            default => null,
+        };
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function columnSchema(mixed $type): ?array
+    {
+        if (! is_string($type)) {
+            return null;
+        }
+
+        $type = strtolower($type);
+
+        return match (true) {
+            str_contains($type, 'int') => ['type' => 'integer'],
+            in_array($type, ['bool', 'boolean'], true) => ['type' => 'boolean'],
+            in_array($type, ['real', 'float', 'double', 'decimal', 'numeric'], true) => ['type' => 'number'],
+            in_array($type, ['date', 'datetime', 'timestamp', 'timestamptz'], true) => ['type' => 'string', 'format' => 'date-time'],
+            str_contains($type, 'char') || str_contains($type, 'text') || $type === 'uuid' => ['type' => 'string'],
+            default => null,
+        };
+    }
+
+    /**
+     * The related type and whether the relationship is to-many; nulls when unknown.
+     *
+     * @return array{?string, ?bool}
+     */
+    private function relationshipTarget(?Model $model, string $relation, mixed $resource): array
+    {
+        $related = $model === null ? null : $this->relation($model, $relation);
+
+        if ($related === null) {
+            return [is_string($resource) && is_subclass_of($resource, JsonApiResource::class) ? $this->resourceType($resource, null) : null, null];
+        }
+
+        $toOne = $related instanceof BelongsTo || $related instanceof HasOne || $related instanceof MorphOne || $related instanceof HasOneThrough;
+        $relatedModel = $related->getRelated();
+        $relatedResource = is_string($resource) && is_subclass_of($resource, JsonApiResource::class) ? $resource : $this->resourceFor($relatedModel::class);
+
+        return [$relatedResource === null ? self::modelType($relatedModel) : $this->resourceType($relatedResource, $relatedModel::class), ! $toOne];
+    }
+
+    /**
+     * @return Relation<Model, Model, mixed>|null
+     */
+    private function relation(Model $model, string $name): ?Relation
+    {
+        if (! method_exists($model, $name)) {
+            return null;
+        }
+
+        try {
+            $relation = $model->{$name}();
+        } catch (Throwable) {
+            return null;
+        }
+
+        /** @var Relation<Model, Model, mixed>|null */
+        return $relation instanceof Relation ? $relation : null;
+    }
+
+    /**
+     * The resource's attribute or relationship list, or null when a method computes it.
+     *
+     * @param  class-string<JsonApiResource>  $resource
+     * @return array<array-key, mixed>|null
+     */
+    private function resourceList(string $resource, string $property, string $method): ?array
+    {
+        $class = new ReflectionClass($resource);
+
+        if ($class->getMethod($method)->getDeclaringClass()->getName() !== JsonApiResource::class) {
+            return null;
+        }
+
+        $value = $class->getDefaultProperties()[$property] ?? [];
+
+        return is_array($value) ? $value : [];
+    }
+
+    /**
+     * @param  class-string<JsonApiResource>  $resource
+     * @param  ?class-string<Model>  $model
+     */
+    private function resourceType(string $resource, ?string $model): string
+    {
+        try {
+            $type = (new $resource(null))->toType(new Request);
+        } catch (Throwable) {
+            $type = null;
+        }
+
+        if (is_string($type)) {
+            return $type;
+        }
+
+        if ($resource === JsonApiResource::class && $model !== null) {
+            return self::modelType(new $model);
+        }
+
+        return Str::of(class_basename($resource))->basename('Resource')->snake()->pluralStudly()->toString();
+    }
+
+    private static function modelType(Model $model): string
+    {
+        $alias = Relation::getMorphAlias($model::class);
+
+        return Str::of($alias !== $model::class ? (string) $alias : class_basename($model))->snake()->pluralStudly()->toString();
+    }
+
+    /**
+     * The JsonApiResource for a model: its #[UseResource], or Laravel's naming convention.
+     *
+     * @return ?class-string<JsonApiResource>
+     */
+    private function resourceFor(string $model): ?string
+    {
+        if (! class_exists($model)) {
+            return null;
+        }
+
+        $attribute = (new ReflectionClass($model))->getAttributes(UseResource::class)[0] ?? null;
+        $candidates = $attribute !== null ? [$attribute->newInstance()->class] : (method_exists($model, 'guessResourceName') ? (array) $model::guessResourceName() : []);
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && is_subclass_of($candidate, JsonApiResource::class)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $query  From ApiQuery::describe().
+     * @return list<array<string, mixed>>
+     */
+    private function queryParameters(array $query, Request $request, bool $collection): array
+    {
+        /** @var array{model: class-string<Model>, type: string, includes: list<string>, fields: array<string, list<string>>, filters: array<string, list<string>>, sorts: list<string>, default_sort: string, pagination: string, with_total: bool} $query */
+        $type = $query['type'];
+        $parameters = [];
+        $list = fn (array $values): string => implode(', ', array_filter($values, is_string(...)));
+
+        if ($query['includes'] !== []) {
+            $includes = array_map(fn (string $path): string => $this->clientPath($query['model'], $type, $path, $request), $query['includes']);
+            $parameters[] = $this->queryParameter('include', 'Related resources to include, comma-separated. Allowed: '.$list($includes).'. Nested paths include their parents.');
+        }
+
+        foreach ($query['fields'] as $fieldsType => $fields) {
+            $clientType = $this->clientName($fieldsType, null, $request);
+            $names = array_map(fn (string $field): string => $this->clientName($fieldsType, $field, $request), $fields);
+            $parameters[] = $this->queryParameter("fields[{$clientType}]", "Only these fields of {$clientType}, comma-separated: ".$list($names).'.');
+        }
+
+        if ($collection) {
+            foreach ($query['filters'] as $name => $operators) {
+                $clientName = $this->clientName($type, $name, $request);
+
+                foreach ($operators as $operator) {
+                    $parameters[] = $this->queryParameter(
+                        $operator === 'eq' ? "filter[{$clientName}]" : "filter[{$clientName}][{$operator}]",
+                        match ($operator) {
+                            'eq' => "Only results whose {$clientName} matches.",
+                            'in' => "Only results whose {$clientName} is one of these comma-separated values.",
+                            default => "Only results whose {$clientName} is {$operator} the value.",
+                        },
+                    );
+                }
+            }
+
+            if ($query['sorts'] !== []) {
+                $sorts = array_map(fn (string $sort): string => $this->clientName($type, $sort, $request), $query['sorts']);
+                $default = $query['default_sort'] === '' ? 'by ID' : 'by '.$query['default_sort'];
+                $parameters[] = $this->queryParameter('sort', 'Comma-separated fields, `-` for descending. Allowed: '.$list($sorts).". Defaults to {$default}.");
+            }
+
+            $max = $this->config->get('api.query.max_page_size', 100);
+            $parameters[] = ['name' => 'page[size]', 'in' => 'query', 'description' => 'Results per page.', 'schema' => [
+                'type' => 'integer', 'minimum' => 1, 'maximum' => is_int($max) ? $max : 100, 'default' => $this->config->get('api.query.page_size', 25),
+            ]];
+
+            if ($query['pagination'] === 'offset') {
+                $parameters[] = ['name' => 'page[number]', 'in' => 'query', 'description' => 'The page, from 1.', 'schema' => ['type' => 'integer', 'minimum' => 1, 'default' => 1]];
+            } else {
+                $parameters[] = $this->queryParameter('page[after]', 'A cursor from `links.next`.');
+                $parameters[] = $this->queryParameter('page[before]', 'A cursor from `links.prev`.');
+            }
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function queryParameter(string $name, string $description): array
+    {
+        return ['name' => $name, 'in' => 'query', 'description' => $description, 'schema' => ['type' => 'string']];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function headerParameters(string $method): array
+    {
+        $parameters = [];
+
+        if ($this->version !== null) {
+            $parameters[] = ['name' => VersionResolver::HEADER, 'in' => 'header', 'description' => 'The API version. Without it, requests get the version the API key is pinned to, or the default version.', 'schema' => ['type' => 'string', 'example' => (string) $this->version]];
+        }
+
+        /** @var list<string> $methods */
+        $methods = $this->config->get('api.idempotency.methods', ['POST', 'PATCH', 'DELETE']);
+
+        if ($this->config->get('api.idempotency.enabled') && in_array($method, $methods, true)) {
+            $parameters[] = ['name' => 'Idempotency-Key', 'in' => 'header', 'description' => 'A unique value, such as a UUID, to retry the request safely.', 'schema' => ['type' => 'string', 'maxLength' => 255]];
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function errorStatuses(string $method, Route $route, bool $query, bool $body, bool $scopes): array
+    {
+        /** @var list<string> $idempotent */
+        $idempotent = $this->config->get('api.idempotency.methods', ['POST', 'PATCH', 'DELETE']);
+
+        return array_keys(array_filter([
+            400 => $query || $this->version !== null,
+            401 => $scopes,
+            403 => $scopes,
+            404 => $route->parameterNames() !== [],
+            409 => $this->config->get('api.idempotency.enabled') && in_array($method, $idempotent, true),
+            410 => $this->version !== null,
+            422 => $body,
+            429 => (bool) $this->config->get('api.rate_limit.enabled'),
+        ]));
+    }
+
+    /**
+     * @param  array<string, mixed>  $rules
+     * @return array<string, mixed>
+     */
+    private function requestBody(array $rules, Request $request): array
+    {
+        $jsonApi = array_any(array_keys($rules), fn (string $field): bool => str_starts_with($field, 'data.'));
+        $type = '';
+
+        $typeRule = $rules['data.type'] ?? null;
+        $typeRule = is_array($typeRule) ? implode('|', array_filter($typeRule, is_string(...))) : $typeRule;
+
+        if ($jsonApi && is_string($typeRule) && preg_match('/(?:^|\|)in:([^|,]+)/', $typeRule, $match) === 1) {
+            $type = $match[1];
+        }
+
+        $renamed = [];
+
+        foreach ($rules as $field => $fieldRules) {
+            $segments = explode('.', $field);
+
+            if ($jsonApi && in_array($segments[1] ?? null, ['attributes', 'relationships'], true) && isset($segments[2])) {
+                $segments[2] = $this->clientName($type, $segments[2], $request);
+            } elseif (! $jsonApi) {
+                $segments[0] = $this->clientName($type, $segments[0], $request);
+            }
+
+            $renamed[implode('.', $segments)] = $field === 'data.type' && $type !== ''
+                ? 'required|in:'.$this->clientName($type, null, $request)
+                : $fieldRules;
+        }
+
+        return ['required' => true, 'content' => [($jsonApi ? self::JSON_API : 'application/json') => ['schema' => RuleSchema::from($renamed)]]];
+    }
+
+    /**
+     * @param  class-string<FormRequest>  $class
+     * @return array<string, mixed>
+     */
+    private function rules(string $class, Request $request): array
+    {
+        try {
+            $form = $class::createFrom($request);
+            $form->setContainer($this->container);
+            $rules = method_exists($form, 'rules') ? $this->container->call($form->rules(...)) : [];
+        } catch (Throwable) {
+            return [];
+        }
+
+        return is_array($rules) ? array_filter($rules, fn (mixed $value, int|string $key): bool => is_string($key), ARRAY_FILTER_USE_BOTH) : [];
+    }
+
+    /**
+     * The name the version uses for a type or one of its fields. The request carries the route, for
+     * changes scoped to route names, and any legacy action, whose changes stop at the freeze.
+     */
+    private function clientName(string $type, ?string $field = null, ?Request $request = null): string
+    {
+        if ($this->version === null) {
+            return $field ?? $type;
+        }
+
+        $request ??= new Request;
+        $request->attributes->set(ApiVersion::class, $this->version);
+        [$type, $field] = $this->container->make(Transformer::class)->downgradeName(new ResponseContext($request, $this->version, 200), $type, $field);
+
+        return $field ?? $type;
+    }
+
+    /**
+     * An include path in the version's names, following the model's relationships.
+     *
+     * @param  class-string<Model>  $model
+     */
+    private function clientPath(string $model, string $type, string $path, Request $request): string
+    {
+        $current = new $model;
+        $segments = [];
+
+        foreach (explode('.', $path) as $segment) {
+            $segments[] = $this->clientName($type, $segment, $request);
+            $related = $current === null ? null : $this->relation($current, $segment)?->getRelated();
+            $current = $related;
+            $type = $related === null ? $type : (($resource = $this->resourceFor($related::class)) !== null ? $this->resourceType($resource, $related::class) : self::modelType($related));
+        }
+
+        return implode('.', $segments);
+    }
+
+    private function request(Route $route): Request
+    {
+        $request = Request::create('/'.ltrim($route->uri(), '/'));
+        $request->setRouteResolver(fn (): Route => $route);
+
+        if ($this->version !== null) {
+            $request->attributes->set(ApiVersion::class, $this->version);
+            $legacy = $this->container->make(VersionResolver::class)->legacyAction($request, $this->version);
+
+            if ($legacy !== null) {
+                $request->attributes->set(LegacyAction::class, $legacy);
+            }
+        }
+
+        return $request;
+    }
+
+    private function action(Route $route, Request $request): ?ReflectionFunctionAbstract
+    {
+        $legacy = $request->attributes->get(LegacyAction::class);
+
+        if ($legacy instanceof LegacyAction) {
+            return new ReflectionMethod($legacy->controller, $legacy->method);
+        }
+
+        $uses = $route->getAction('uses');
+
+        if ($uses instanceof Closure) {
+            return new ReflectionFunction($uses);
+        }
+
+        $controller = $route->getControllerClass();
+        $method = $route->getActionMethod();
+
+        return $controller !== null && method_exists($controller, $method) ? new ReflectionMethod($controller, $method) : null;
+    }
+
+    private function endpoint(Route $route, Request $request): ?Endpoint
+    {
+        return $this->attributes($route, $request, Endpoint::class)[0] ?? null;
+    }
+
+    /**
+     * Attributes on the action that serves the version: the legacy action when there is one.
+     *
+     * @template T of object
+     *
+     * @param  class-string<T>  $attribute
+     * @return list<T>
+     */
+    private function attributes(Route $route, Request $request, string $attribute): array
+    {
+        $legacy = $request->attributes->get(LegacyAction::class);
+
+        if (! $legacy instanceof LegacyAction) {
+            return RouteAttributes::of($route, $attribute);
+        }
+
+        $reflections = [
+            ...(new ReflectionMethod($legacy->controller, $legacy->method))->getAttributes($attribute),
+            ...(new ReflectionClass($legacy->controller))->getAttributes($attribute),
+        ];
+
+        return array_map(fn ($reflection): object => $reflection->newInstance(), $reflections);
+    }
+
+    private function operationId(Route $route, string $method, string $path): string
+    {
+        $base = $route->getName() ?? Str::camel(strtolower($method).' '.preg_replace('/[^A-Za-z0-9]+/', ' ', $path));
+        $id = $base;
+
+        for ($i = 2; isset($this->operationIds[$id]); $i++) {
+            $id = Str::camel(strtolower($method).' '.$base);
+            $id = isset($this->operationIds[$id]) ? "{$base}{$i}" : $id;
+        }
+
+        $this->operationIds[$id] = true;
+
+        return $id;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function tags(string $path): array
+    {
+        foreach (explode('/', trim($path, '/')) as $segment) {
+            if ($segment !== '' && ! str_starts_with($segment, '{') && preg_match('/\Av\d+\z/', $segment) !== 1) {
+                return [$segment];
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function errorSchemas(): array
+    {
+        $codes = array_map(fn (ApiErrorCode $code): string => $code->value, ApiErrorCode::cases());
+        /** @var list<string> $enums */
+        $enums = $this->config->get('api.openapi.error_codes', []);
+
+        foreach ($enums as $enum) {
+            if (enum_exists($enum) && is_subclass_of($enum, BackedEnum::class)) {
+                array_push($codes, ...array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases()));
+            }
+        }
+
+        $codes = array_values(array_unique($codes));
+        sort($codes);
+
+        return [
+            'Error' => ['type' => 'object', 'required' => ['status', 'code', 'title'], 'properties' => [
+                'status' => ['type' => 'string', 'description' => 'The HTTP status code.'],
+                'code' => ['type' => 'string', 'enum' => $codes, 'description' => 'A stable, machine-readable error code.'],
+                'title' => ['type' => 'string'],
+                'detail' => ['type' => 'string'],
+                'source' => ['type' => 'object', 'properties' => [
+                    'pointer' => ['type' => 'string', 'description' => 'A JSON pointer to the request document member at fault.'],
+                    'parameter' => ['type' => 'string', 'description' => 'The query parameter at fault.'],
+                    'header' => ['type' => 'string', 'description' => 'The request header at fault.'],
+                ]],
+                'links' => ['type' => 'object'],
+                'meta' => ['type' => 'object', 'properties' => ['request_id' => ['type' => 'string']]],
+            ]],
+            'ErrorDocument' => ['type' => 'object', 'required' => ['errors'], 'properties' => [
+                'errors' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Error']],
+            ]],
+        ];
+    }
+
+    /**
+     * @return ?class-string
+     */
+    private static function className(mixed $type): ?string
+    {
+        return $type instanceof ReflectionNamedType && ! $type->isBuiltin() && class_exists($type->getName()) ? $type->getName() : null;
+    }
+}

@@ -172,6 +172,32 @@ abstract class ApiQuery
     }
 
     /**
+     * What clients may ask for, in the latest version's names. The OpenAPI generator reads it.
+     *
+     * @return array{model: class-string<TModel>, type: string, includes: list<string>, fields: array<string, list<string>>, filters: array<string, list<string>>, sorts: list<string>, default_sort: string, pagination: string, with_total: bool}
+     */
+    public function describe(): array
+    {
+        $filters = [];
+
+        foreach ($this->filters as $name => $definition) {
+            $filters[$name] = is_string($definition) ? $this->filter($definition)->operators() : $definition;
+        }
+
+        return [
+            'model' => $this->model,
+            'type' => $this->type(),
+            'includes' => $this->includes,
+            'fields' => $this->fields,
+            'filters' => $filters,
+            'sorts' => $this->sorts,
+            'default_sort' => $this->defaultSort,
+            'pagination' => $this->pagination,
+            'with_total' => $this->withTotal,
+        ];
+    }
+
+    /**
      * Find one record within the scope.
      *
      * @return TModel

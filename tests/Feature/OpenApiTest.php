@@ -1,0 +1,262 @@
+<?php
+
+declare(strict_types=1);
+
+use FusionStack\Laravel\Auth\RequiresScope;
+use FusionStack\Laravel\Errors\ApiErrorCode;
+use FusionStack\Laravel\Http\ApiRequest;
+use FusionStack\Laravel\OpenApi\Endpoint;
+use FusionStack\Laravel\OpenApi\Generator;
+use FusionStack\Laravel\Tests\Fixtures\Query\Order;
+use FusionStack\Laravel\Tests\Fixtures\Query\OrderQuery;
+use FusionStack\Laravel\Tests\Fixtures\Query\OrderResource;
+use FusionStack\Laravel\Tests\Fixtures\Query\RenameClientsToCustomers;
+use FusionStack\Laravel\Tests\Fixtures\Query\RenameOrderAmountToTotal;
+use FusionStack\Laravel\Versioning\ApiVersion;
+use FusionStack\Laravel\Versioning\VersionChange;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+
+enum OpenApiErrorCode: string
+{
+    case OrderNotCancellable = 'order_not_cancellable';
+}
+
+final class OpenApiStoreOrderRequest extends ApiRequest
+{
+    public function rules(): array
+    {
+        return [
+            'data.type' => ['required', 'in:orders'],
+            'data.attributes.total' => ['required', 'integer', 'min:0'],
+            'data.attributes.status' => ['nullable', 'string', 'max:20'],
+            'data.relationships.customer.data.id' => ['required', 'exists:customers,id'],
+        ];
+    }
+}
+
+final class OpenApiOrderController
+{
+    // The model has no #[UseResource], so the endpoint names the resource.
+    #[Endpoint('List orders', tags: ['sales'], resource: OrderResource::class)]
+    public function index(OrderQuery $query): AnonymousResourceCollection
+    {
+        return OrderResource::collection($query->paginate());
+    }
+
+    public function show(OrderQuery $query, string $id): OrderResource
+    {
+        return new OrderResource($query->find($id));
+    }
+
+    public function store(OpenApiStoreOrderRequest $request): OrderResource
+    {
+        return new OrderResource(new Order);
+    }
+
+    #[RequiresScope('orders:write')]
+    public function cancel(string $id): OrderResource
+    {
+        return new OrderResource(new Order);
+    }
+
+    #[Endpoint(hidden: true)]
+    public function internal(): array
+    {
+        return [];
+    }
+}
+
+final class OpenApiLegacyOrderController
+{
+    #[Endpoint('Cancel an order, without scopes')]
+    public function __invoke(string $id): array
+    {
+        return [];
+    }
+}
+
+final class OpenApiFreezeCancel extends VersionChange
+{
+    public array $legacyControllers = ['orders.cancel' => OpenApiLegacyOrderController::class];
+}
+
+final class OpenApiAddCustomerOrders extends VersionChange
+{
+    public array $addedRoutes = ['customers.orders'];
+}
+
+final class OpenApiRemoveOrderSummary extends VersionChange
+{
+    public array $removedRoutes = ['orders.summary'];
+}
+
+/*
+ * 2026-01-01  oldest: orders call total `amount`, customers are `clients` and an order's customer is its `buyer`
+ * 2026-06-01  latest: renames those, adds customers.orders, removes orders.summary and freezes orders.cancel
+ */
+beforeEach(function (): void {
+    config(['api.versions' => [
+        'enabled' => true,
+        'latest' => '2026-06-01',
+        'changes' => [
+            '2026-01-01' => [],
+            '2026-06-01' => [RenameOrderAmountToTotal::class, RenameClientsToCustomers::class, OpenApiAddCustomerOrders::class, OpenApiRemoveOrderSummary::class, OpenApiFreezeCancel::class],
+        ],
+    ]]);
+
+    Schema::create('customers', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->timestamps();
+    });
+    Schema::create('orders', function (Blueprint $table): void {
+        $table->id();
+        $table->foreignId('customer_id');
+        $table->string('reference');
+        $table->string('status')->nullable();
+        $table->integer('total');
+        $table->timestamps();
+    });
+
+    Route::middleware('fusion-stack')->group(function (): void {
+        // First, so its resource schema is built before any route that knows the model.
+        Route::post('orders', [OpenApiOrderController::class, 'store'])->name('orders.store');
+        Route::get('orders', [OpenApiOrderController::class, 'index'])->name('orders.index');
+        Route::get('orders/{id}', [OpenApiOrderController::class, 'show'])->name('orders.show');
+        Route::post('orders/{id}/cancel', [OpenApiOrderController::class, 'cancel'])->name('orders.cancel');
+        Route::get('orders/{id}/summary', fn () => [])->name('orders.summary');
+        Route::get('customers/{customer}/orders', fn () => [])->name('customers.orders');
+        Route::get('internal', [OpenApiOrderController::class, 'internal']);
+    });
+    Route::get('outside', fn () => []);
+});
+
+function openApi(?string $version): array
+{
+    return json_decode(json_encode(app(Generator::class)->generate($version === null ? null : ApiVersion::fromString($version)), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+}
+
+function parameterNames(array $operation): array
+{
+    return array_column($operation['parameters'] ?? [], 'name');
+}
+
+it('lists only the routes each version has', function (): void {
+    expect(array_keys(openApi('2026-06-01')['paths']))->toBe(['/customers/{customer}/orders', '/orders', '/orders/{id}', '/orders/{id}/cancel'])
+        ->and(array_keys(openApi('2026-01-01')['paths']))->toBe(['/orders', '/orders/{id}', '/orders/{id}/cancel', '/orders/{id}/summary']);
+});
+
+it('describes resources in each version\'s names, typed from the model\'s columns', function (): void {
+    $latest = openApi('2026-06-01')['components']['schemas'];
+    $old = openApi('2026-01-01')['components']['schemas'];
+
+    expect($latest['OrdersResource']['properties']['attributes']['properties'])->toBe([
+        'reference' => ['type' => 'string'],
+        'status' => ['type' => ['string', 'null']],
+        'total' => ['type' => 'integer'],
+    ])
+        ->and($latest['OrdersResource']['properties']['relationships']['properties']['customer']['properties']['data']['oneOf'][0]['properties']['type'])
+        ->toBe(['type' => 'string', 'const' => 'customers'])
+        ->and(array_keys($old['OrdersResource']['properties']['attributes']['properties']))->toBe(['reference', 'status', 'amount'])
+        ->and(array_keys($old['OrdersResource']['properties']['relationships']['properties']))->toBe(['buyer'])
+        ->and($old['OrdersResource']['properties']['relationships']['properties']['buyer']['properties']['data']['oneOf'][0]['properties']['type'])
+        ->toBe(['type' => 'string', 'const' => 'clients'])
+        ->and($old)->toHaveKey('ClientsResource')->not->toHaveKey('CustomersResource')
+        ->and($old['ClientsResource']['properties']['relationships']['properties']['orders']['properties']['data']['type'])->toBe('array');
+});
+
+it('documents ApiQuery parameters in each version\'s names', function (): void {
+    $latest = openApi('2026-06-01')['paths']['/orders']['get'];
+    $old = openApi('2026-01-01')['paths']['/orders']['get'];
+    $include = fn (array $operation): string => collect($operation['parameters'])->firstWhere('name', 'include')['description'];
+    $sort = fn (array $operation): string => collect($operation['parameters'])->firstWhere('name', 'sort')['description'];
+
+    expect(parameterNames($latest))->toContain('fields[orders]', 'fields[customers]', 'filter[status]', 'filter[status][in]', 'filter[total][gte]', 'page[after]', 'Api-Version')
+        ->and(parameterNames($old))->toContain('fields[clients]', 'filter[amount][gte]')
+        ->not->toContain('fields[customers]', 'filter[total][gte]')
+        ->and($include($latest))->toContain('customer.orders')
+        ->and($include($old))->toContain('buyer.orders')
+        ->and($sort($old))->toContain('amount, reference')
+        ->and($latest['summary'])->toBe('List orders')
+        ->and($latest['tags'])->toBe(['sales'])
+        // A single resource takes include and fields, but not filters, sorts or pages.
+        ->and(parameterNames(openApi('2026-06-01')['paths']['/orders/{id}']['get']))->toBe(['id', 'include', 'fields[orders]', 'fields[customers]', 'Api-Version']);
+});
+
+it('turns form request rules into a request body in each version\'s names', function (): void {
+    $schema = fn (string $version): array => openApi($version)['paths']['/orders']['post']['requestBody']['content']['application/vnd.api+json']['schema']['properties']['data'];
+    $latest = $schema('2026-06-01');
+    $old = $schema('2026-01-01');
+
+    expect($latest['required'])->toBe(['type', 'attributes', 'relationships'])
+        ->and($latest['properties']['type'])->toBe(['enum' => ['orders']])
+        ->and($latest['properties']['attributes'])->toBe([
+            'type' => 'object',
+            'properties' => [
+                'total' => ['minimum' => 0, 'type' => 'integer'],
+                'status' => ['maxLength' => 20, 'type' => ['string', 'null']],
+            ],
+            'required' => ['total'],
+        ])
+        // `exists` gives no type: the field is any value, `{}`, as `[]` is not a valid schema.
+        ->and(json_encode(app(Generator::class)->generate(ApiVersion::fromString('2026-06-01'))))->toContain('"data":{"type":"object","properties":{"id":{}},"required":["id"]}')
+        ->and(array_keys($old['properties']['attributes']['properties']))->toBe(['amount', 'status'])
+        ->and($old['properties']['attributes']['required'])->toBe(['amount'])
+        ->and(array_keys($old['properties']['relationships']['properties']))->toBe(['buyer']);
+});
+
+it('documents statuses, scopes and errors', function (): void {
+    config(['api.openapi.error_codes' => [OpenApiErrorCode::class]]);
+    $document = openApi('2026-06-01');
+    $store = $document['paths']['/orders']['post'];
+    $cancel = $document['paths']['/orders/{id}/cancel']['post'];
+
+    expect(array_keys($store['responses']))->toBe([201, 400, 409, 410, 422, 429])
+        ->and(parameterNames($store))->toBe(['Api-Version', 'Idempotency-Key'])
+        ->and(array_keys($cancel['responses']))->toBe([200, 400, 401, 403, 404, 409, 410, 429])
+        ->and($cancel['security'])->toBe([['bearer' => ['orders:write']]])
+        ->and($document['paths']['/orders/{id}']['get']['security'])->toBe([[], ['bearer' => []]])
+        ->and($document['components']['schemas']['Error']['properties']['code']['enum'])
+        ->toContain('order_not_cancellable', ...array_map(fn (ApiErrorCode $code): string => $code->value, ApiErrorCode::cases()))
+        ->and($document['info'])->toMatchArray(['version' => '2026-06-01']);
+});
+
+it('generates without versions while versioning is off', function (): void {
+    config(['api.versions.enabled' => false]);
+
+    $document = openApi(null);
+
+    expect($document['paths'])->toHaveKeys(['/orders', '/orders/{id}/summary', '/customers/{customer}/orders'])
+        ->and(parameterNames($document['paths']['/orders/{id}']['get']))->not->toContain('Api-Version');
+});
+
+it('writes the document for a version from the command', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'openapi');
+
+    $this->artisan('api:openapi', ['--api-version' => '2026-01-01', '--output' => $path])->assertSuccessful();
+
+    $document = json_decode((string) file_get_contents($path), true);
+    unlink($path);
+
+    expect($document['openapi'])->toBe('3.1.0')
+        ->and($document['info']['version'])->toBe('2026-01-01')
+        ->and($document['paths'])->toHaveKey('/orders/{id}/summary');
+
+    $this->artisan('api:openapi', ['--api-version' => '2025-01-01'])
+        ->expectsOutputToContain('Unknown API version [2025-01-01]')
+        ->assertFailed();
+});
+
+it('documents the legacy action that serves a frozen route', function (): void {
+    $latest = openApi('2026-06-01')['paths']['/orders/{id}/cancel']['post'];
+    $old = openApi('2026-01-01')['paths']['/orders/{id}/cancel']['post'];
+
+    expect($latest['security'])->toBe([['bearer' => ['orders:write']]])
+        ->and($latest['responses'][200]['content'])->toHaveKey('application/vnd.api+json')
+        ->and($old['summary'])->toBe('Cancel an order, without scopes')
+        ->and($old['security'])->toBe([[], ['bearer' => []]])
+        ->and($old['responses'][200]['content'])->toBe(['application/json' => ['schema' => ['type' => 'object']]]);
+});

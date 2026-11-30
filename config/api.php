@@ -229,6 +229,28 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | OpenAPI
+    |--------------------------------------------------------------------------
+    |
+    | `php artisan api:openapi --api-version=2026-06-01` writes an OpenAPI 3.1
+    | document of the routes in the `fusion-stack` middleware group, as that
+    | version sees them. Null `title` uses app.name and null `servers` uses
+    | app.url. `version` is used only while versioning is off. List your own
+    | error code enums in `error_codes` to document them with the package's.
+    | Describe actions with #[Endpoint], or hide them with hidden: true.
+    |
+    */
+
+    'openapi' => [
+        'title' => null,
+        'description' => null,
+        'servers' => null,
+        'version' => '1.0.0',
+        'error_codes' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |
