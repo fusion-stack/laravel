@@ -56,6 +56,32 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Rate limiting
+    |--------------------------------------------------------------------------
+    |
+    | Requests are limited per client, or per IP address for guests, using the
+    | limits of the client's tier: `rate_limit_tier` on an API key, or the
+    | attribute in `auth.attributes` for other guards. Clients without a tier,
+    | or with one not listed here, use `default`; guests use `guest`. A tier
+    | with a null limit is unlimited. Every response carries RateLimit-Limit,
+    | RateLimit-Remaining and RateLimit-Reset; requests over the limit get a
+    | 429 `rate_limited` with Retry-After. Counts live in the cache store set
+    | by Laravel's `cache.limiter` config.
+    |
+    */
+
+    'rate_limit' => [
+        'enabled' => true,
+        'tiers' => [
+            'guest' => ['limit' => 60, 'per_seconds' => 60],
+            'default' => ['limit' => 300, 'per_seconds' => 60],
+            // 'partner' => ['limit' => 3000, 'per_seconds' => 60],
+            // 'internal' => ['limit' => null],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Versioning
     |--------------------------------------------------------------------------
     |
