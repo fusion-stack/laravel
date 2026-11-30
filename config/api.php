@@ -251,6 +251,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | API reference
+    |--------------------------------------------------------------------------
+    |
+    | An API reference at `path`, rendered by Scalar, or Redoc with
+    | `renderer` => 'redoc', with a switcher between the released versions
+    | that are not retired, the latest first, and a changelog page. The route
+    | is public; for a private API, add middleware such as ['web', 'auth'].
+    | `scalar.config` is passed to Scalar.createApiReference, for options
+    | such as 'theme'.
+    |
+    */
+
+    'docs' => [
+        'enabled' => true,
+        'path' => 'docs',
+        'middleware' => [],
+        'renderer' => 'scalar',
+        'scalar' => [
+            'url' => 'https://cdn.jsdelivr.net/npm/@scalar/api-reference',
+            'config' => [],
+        ],
+        'redoc' => [
+            'url' => 'https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |

@@ -165,6 +165,8 @@ final class ApiServiceProvider extends ServiceProvider
             }
         });
 
+        $this->loadRoutesFrom(__DIR__.'/../routes/docs.php');
+
         if ($this->app->runningInConsole()) {
             $this->commands([
                 ChangelogCommand::class,
