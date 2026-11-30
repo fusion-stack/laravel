@@ -17,12 +17,14 @@ final readonly class VersionRegistry
     /**
      * @param  array<string, ApiVersion>  $versions  Keyed by date, oldest first.
      * @param  array<string, true>  $retired  Keyed by date.
+     * @param  array<string, list<class-string<VersionChange>>>  $changes  Keyed by the date of the version that introduced them, oldest first.
      */
     private function __construct(
         private array $versions,
         public ApiVersion $latest,
         public ApiVersion $default,
         private array $retired,
+        private array $changes,
     ) {}
 
     /**
@@ -40,7 +42,8 @@ final readonly class VersionRegistry
 
         $latest = $parse($config['latest']);
         $default = ($config['default'] ?? null) === null ? $latest : $parse($config['default']);
-        $changes = array_map($parse, array_keys(is_array($config['changes'] ?? null) ? $config['changes'] : []));
+        $changeConfig = is_array($config['changes'] ?? null) ? $config['changes'] : [];
+        $changes = array_map($parse, array_keys($changeConfig));
         $retired = array_map($parse, is_array($config['retired'] ?? null) ? $config['retired'] : []);
 
         $versions = [];
@@ -69,7 +72,38 @@ final readonly class VersionRegistry
             }
         }
 
-        return new self($versions, $latest, $default, $retiredDates);
+        $changeClasses = [];
+
+        foreach ($changeConfig as $version => $classes) {
+            $changeClasses[ApiVersion::fromString((string) $version)->date] = array_map(
+                static fn (mixed $class): string => is_string($class) && is_subclass_of($class, VersionChange::class)
+                    ? $class
+                    : throw new InvalidArgumentException('API version ['.$version.'] lists ['.(is_string($class) ? $class : get_debug_type($class)).'], which is not a '.VersionChange::class.' class.'),
+                array_values(is_array($classes) ? $classes : [$classes]),
+            );
+        }
+
+        ksort($changeClasses);
+
+        return new self($versions, $latest, $default, $retiredDates, $changeClasses);
+    }
+
+    /**
+     * The changes introduced by versions newer than the given one, oldest first.
+     *
+     * @return list<class-string<VersionChange>>
+     */
+    public function changesAfter(ApiVersion $version): array
+    {
+        $changes = [];
+
+        foreach ($this->changes as $date => $classes) {
+            if ($date > $version->date) {
+                array_push($changes, ...$classes);
+            }
+        }
+
+        return $changes;
     }
 
     /**

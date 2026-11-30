@@ -7,6 +7,8 @@ namespace FusionStack\Laravel;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
+use FusionStack\Laravel\Http\Middleware\TransformRequest;
+use FusionStack\Laravel\Http\Middleware\TransformResponse;
 use FusionStack\Laravel\Versioning\VersionRegistry;
 use FusionStack\Laravel\Versioning\VersionResolver;
 use Illuminate\Container\Container;
@@ -27,6 +29,8 @@ final class ApiServiceProvider extends ServiceProvider
     public const array MIDDLEWARE = [
         RequestId::class,
         ResolveVersion::class,
+        TransformRequest::class,
+        TransformResponse::class,
     ];
 
     public function register(): void
