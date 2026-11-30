@@ -97,6 +97,36 @@ final readonly class VersionResolver
     }
 
     /**
+     * The frozen action that serves the matched route to the version, if a newer version froze
+     * it. The oldest such version wins, since its action is the closest to the client's shape.
+     */
+    public function legacyAction(Request $request, ApiVersion $version): ?LegacyAction
+    {
+        $route = $request->route();
+        $name = is_object($route) ? $route->getName() : null;
+
+        if ($name === null) {
+            return null;
+        }
+
+        foreach ($this->registry->changes() as $date => $classes) {
+            if ($date <= $version->date) {
+                continue;
+            }
+
+            foreach ($classes as $class) {
+                foreach ((new $class)->legacyControllers as $pattern => $action) {
+                    if (Str::is($pattern, $name)) {
+                        return LegacyAction::from($this->registry->findByDate($date) ?? ApiVersion::fromString($date), $action);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @param  list<string>  $patterns
      */
     private static function matches(array $patterns, string $name): bool

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FusionStack\Laravel\Versioning;
 
 use Closure;
+use Illuminate\Http\Request;
 use stdClass;
 use Throwable;
 
@@ -33,7 +34,7 @@ final readonly class Transformer
      */
     public function transformRequest(array $payload, RequestContext $context): array
     {
-        foreach ($this->changes($context->version, Document::types($payload), $context->request->route()?->getName()) as $change) {
+        foreach ($this->changes($context->request, $context->version, Document::types($payload)) as $change) {
             $payload = $change->transformRequest($payload, $context);
         }
 
@@ -56,7 +57,7 @@ final readonly class Transformer
             $types = array_values(array_unique([...$types, ...Document::types($context->request->json()->all())]));
         }
 
-        $changes = array_reverse($this->changes($context->version, $types, $context->request->route()?->getName()));
+        $changes = array_reverse($this->changes($context->request, $context->version, $types));
 
         foreach ($changes as $change) {
             $document = $change->transformResponse($document, $context);
@@ -76,7 +77,7 @@ final readonly class Transformer
     {
         $route = $context->request->route()?->getName();
 
-        foreach ($this->registry->changesAfter($context->version) as $class) {
+        foreach ($this->classes($context->request, $context->version) as $class) {
             $change = new $class;
 
             if ($change->appliesTo([$type], $route)) {
@@ -98,7 +99,7 @@ final readonly class Transformer
     {
         $route = $context->request->route()?->getName();
 
-        foreach (array_reverse($this->registry->changesAfter($context->version)) as $class) {
+        foreach (array_reverse($this->classes($context->request, $context->version)) as $class) {
             $change = new $class;
 
             if ($change->appliesTo([$type], $route)) {
@@ -154,12 +155,26 @@ final readonly class Transformer
     }
 
     /**
+     * The changes newer than the version. A frozen legacy action already speaks the shape from
+     * before the version that froze it, so that version's changes and newer ones are skipped.
+     *
+     * @return list<class-string<VersionChange>>
+     */
+    private function classes(Request $request, ApiVersion $version): array
+    {
+        $legacy = $request->attributes->get(LegacyAction::class);
+
+        return $this->registry->changesAfter($version, $legacy instanceof LegacyAction ? $legacy->frozenBefore : null);
+    }
+
+    /**
      * @param  list<string>  $types
      * @return list<VersionChange>
      */
-    private function changes(ApiVersion $version, array $types, ?string $routeName): array
+    private function changes(Request $request, ApiVersion $version, array $types): array
     {
-        $classes = $this->registry->changesAfter($version);
+        $classes = $this->classes($request, $version);
+        $routeName = $request->route()?->getName();
 
         if ($classes === []) {
             return [];

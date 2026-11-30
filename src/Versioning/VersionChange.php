@@ -58,6 +58,21 @@ abstract class VersionChange
     public array $unavailableToOlderVersions = [];
 
     /**
+     * Frozen actions that serve older versions, by route name (patterns allowed), for endpoints
+     * whose change cannot be expressed as a transform. A last resort: the frozen code must be
+     * kept working. Older versions get the frozen action instead of the route's own, with the
+     * same route parameters after binding; it speaks the shape from before this version, so only
+     * older changes still transform its requests and responses. When several versions freeze a
+     * route, the oldest one serves the versions before it.
+     *
+     * Actions are an invokable controller class, `[Controller::class, 'method']` or
+     * `'Controller@method'`.
+     *
+     * @var array<string, string|array{class-string, string}>
+     */
+    public array $legacyControllers = [];
+
+    /**
      * @param  array<array-key, mixed>  $payload
      * @return array<array-key, mixed>
      */

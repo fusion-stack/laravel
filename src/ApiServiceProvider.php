@@ -8,6 +8,7 @@ use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
 use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
+use FusionStack\Laravel\Http\Middleware\DispatchLegacyController;
 use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
@@ -38,6 +39,7 @@ final class ApiServiceProvider extends ServiceProvider
         EnsureRouteInVersion::class,
         TransformRequest::class,
         TransformResponse::class,
+        DispatchLegacyController::class,
     ];
 
     public function register(): void

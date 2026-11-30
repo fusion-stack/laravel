@@ -95,16 +95,17 @@ final readonly class VersionRegistry
     }
 
     /**
-     * The changes introduced by versions newer than the given one, oldest first.
+     * The changes introduced by versions newer than the given one, oldest first, optionally only
+     * those older than $before.
      *
      * @return list<class-string<VersionChange>>
      */
-    public function changesAfter(ApiVersion $version): array
+    public function changesAfter(ApiVersion $version, ?ApiVersion $before = null): array
     {
         $changes = [];
 
         foreach ($this->changes as $date => $classes) {
-            if ($date > $version->date) {
+            if ($date > $version->date && ($before === null || $date < $before->date)) {
                 array_push($changes, ...$classes);
             }
         }
