@@ -19,6 +19,7 @@ enum ApiErrorCode: string implements ErrorCode
     case RateLimited = 'rate_limited';
     case InvalidApiVersion = 'invalid_api_version';
     case ApiVersionRetired = 'api_version_retired';
+    case ApiVersionBrownout = 'api_version_brownout';
     case EndpointUnavailableForVersion = 'endpoint_unavailable_for_version';
     case InvalidInclude = 'invalid_include';
     case InvalidFieldset = 'invalid_fieldset';
@@ -61,7 +62,7 @@ enum ApiErrorCode: string implements ErrorCode
             self::NotFound => 404,
             self::MethodNotAllowed => 405,
             self::Conflict, self::IdempotencyInProgress => 409,
-            self::ApiVersionRetired, self::EndpointUnavailableForVersion => 410,
+            self::ApiVersionRetired, self::ApiVersionBrownout, self::EndpointUnavailableForVersion => 410,
             self::ValidationFailed, self::IdempotencyKeyMismatch => 422,
             self::RateLimited => 429,
             self::ServerError => 500,
@@ -74,6 +75,7 @@ enum ApiErrorCode: string implements ErrorCode
         return match ($this) {
             self::InvalidApiVersion => 'Invalid API version',
             self::ApiVersionRetired => 'API version retired',
+            self::ApiVersionBrownout => 'API version temporarily unavailable',
             self::EndpointUnavailableForVersion => 'Endpoint unavailable for this API version',
             self::InvalidInclude => 'Invalid include',
             self::InvalidFieldset => 'Invalid sparse fieldset',

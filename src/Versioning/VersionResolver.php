@@ -8,6 +8,7 @@ use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -55,6 +56,27 @@ final readonly class VersionResolver
                 "API version {$version} has been retired. Upgrade to {$this->registry->latest}.",
                 meta: ['latest_version' => (string) $this->registry->latest],
                 links: $this->upgradeGuideUrl === null ? [] : ['about' => $this->upgradeGuideUrl],
+            );
+        }
+
+        $now = Date::now();
+        $deprecation = $this->registry->deprecation($version);
+        $brownoutEnd = $deprecation?->brownoutEnd($now);
+
+        if ($deprecation !== null && $brownoutEnd !== null) {
+            $sunset = $deprecation->sunset;
+
+            throw new ApiException(
+                ApiErrorCode::ApiVersionBrownout,
+                "API version {$version} is deprecated and is switched off until {$brownoutEnd->format('Y-m-d H:i')} UTC as a reminder"
+                    .($sunset === null ? '' : " that it stops working on {$sunset->format('Y-m-d')}").". Upgrade to {$this->registry->latest}.",
+                meta: array_filter([
+                    'latest_version' => (string) $this->registry->latest,
+                    'brownout_ends_at' => $brownoutEnd->format(DATE_ATOM),
+                    'sunset' => $sunset?->format(DATE_ATOM),
+                ]),
+                links: $this->upgradeGuideUrl === null ? [] : ['about' => $this->upgradeGuideUrl],
+                headers: ['Retry-After' => (string) max(1, $brownoutEnd->getTimestamp() - $now->getTimestamp())],
             );
         }
 

@@ -96,6 +96,16 @@ return [
     | `invalid_api_version` error and retired versions a 410
     | `api_version_retired` error linking to `upgrade_guide_url`.
     |
+    | Released versions older than the newest `keep` are deprecated, and so
+    | is every version in `deprecated`. Responses for deprecated versions
+    | carry Deprecation, Sunset and a Link to `changelog_url`. After its
+    | sunset a version is retired. During a brownout window it gets a 410
+    | `api_version_brownout`, so clients notice before the sunset. Setting a
+    | sunset on the default version retires it for clients without a pin.
+    |
+    | With `track_usage`, each authenticated client's version is recorded
+    | once a day by a queued job; `api:version:usage` shows who uses what.
+    |
     */
 
     'versions' => [
@@ -114,7 +124,21 @@ return [
 
         'retired' => [],
 
+        // Null keeps every version until it is listed in `deprecated` or `retired`.
+        'keep' => 2,
+
+        'deprecated' => [
+            // '2026-06-01' => [
+            //     'sunset' => '2027-06-01',
+            //     'brownouts' => [['start' => '2027-05-04 14:00', 'end' => '2027-05-04 15:00']],
+            // ],
+        ],
+
+        'track_usage' => true,
+
         'upgrade_guide_url' => null,
+
+        'changelog_url' => null,
     ],
 
     /*

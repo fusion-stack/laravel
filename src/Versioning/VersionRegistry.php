@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel\Versioning;
 
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * The API's versions, built from the `api.versions` config.
@@ -15,6 +20,9 @@ use InvalidArgumentException;
  * Changes registered for a version newer than `latest` are unreleased: clients cannot request
  * that version yet, but its changes already apply to every released version, because the
  * application code already speaks the new shape. `api:version:release` makes it the latest.
+ *
+ * Versions listed in `deprecated`, and released versions older than the newest `keep`, are
+ * deprecated. A deprecated version past its sunset counts as retired.
  */
 final readonly class VersionRegistry
 {
@@ -22,6 +30,7 @@ final readonly class VersionRegistry
      * @param  array<string, ApiVersion>  $versions  Keyed by date, oldest first, including unreleased versions.
      * @param  array<string, true>  $retired  Keyed by date.
      * @param  array<string, list<class-string<VersionChange>>>  $changes  Keyed by the date of the version that introduced them, oldest first.
+     * @param  array<string, VersionDeprecation>  $deprecations  Keyed by date.
      */
     private function __construct(
         private array $versions,
@@ -29,6 +38,7 @@ final readonly class VersionRegistry
         public ApiVersion $default,
         private array $retired,
         private array $changes,
+        private array $deprecations,
     ) {}
 
     /**
@@ -91,7 +101,89 @@ final readonly class VersionRegistry
 
         ksort($changeClasses);
 
-        return new self($versions, $latest, $default, $retiredDates, $changeClasses);
+        return new self($versions, $latest, $default, $retiredDates, $changeClasses, self::deprecations($config, $versions, $latest, $retiredDates));
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @param  array<string, ApiVersion>  $versions
+     * @param  array<string, true>  $retired
+     * @return array<string, VersionDeprecation>
+     */
+    private static function deprecations(array $config, array $versions, ApiVersion $latest, array $retired): array
+    {
+        // Released, unretired versions, oldest first.
+        $released = array_values(array_filter($versions, fn (ApiVersion $version): bool => $version->date <= $latest->date && ! isset($retired[$version->date])));
+        $deprecations = [];
+        $keep = $config['keep'] ?? null;
+
+        if ($keep !== null) {
+            if (! is_int($keep) || $keep < 1) {
+                throw new InvalidArgumentException('api.versions.keep must be a whole number of at least 1, or null to keep every version.');
+            }
+
+            // Each version is deprecated from the release that pushed it out of the window.
+            foreach (array_slice($released, 0, max(0, count($released) - $keep)) as $index => $version) {
+                $deprecations[$version->date] = new VersionDeprecation(self::moment($released[$index + $keep]->date, 'keep'));
+            }
+        }
+
+        foreach (is_array($config['deprecated'] ?? null) ? $config['deprecated'] : [] as $key => $settings) {
+            $version = ApiVersion::fromString((string) $key);
+            $known = $versions[$version->date] ?? null;
+
+            if ($known === null || ($version->name !== null && $version->name !== $known->name)) {
+                throw new InvalidArgumentException("API version [{$key}] is in api.versions.deprecated but is not a version of this API.");
+            }
+
+            if ($version->date >= $latest->date) {
+                throw new InvalidArgumentException("API version [{$key}] is the latest version or newer, so it cannot be deprecated.");
+            }
+
+            $settings = is_array($settings) ? $settings : [];
+            $field = "api.versions.deprecated.{$key}";
+            $next = array_find($released, fn (ApiVersion $newer): bool => $newer->date > $version->date) ?? $latest;
+            $brownouts = [];
+
+            foreach (is_array($settings['brownouts'] ?? null) ? $settings['brownouts'] : [] as $window) {
+                $start = self::moment(is_array($window) ? $window['start'] ?? null : null, "{$field}.brownouts");
+                $end = self::moment(is_array($window) ? $window['end'] ?? null : null, "{$field}.brownouts");
+
+                if ($end <= $start) {
+                    throw new InvalidArgumentException("A brownout in {$field} ends before it starts.");
+                }
+
+                $brownouts[] = [$start, $end];
+            }
+
+            $deprecations[$version->date] = new VersionDeprecation(
+                self::moment($settings['since'] ?? $next->date, "{$field}.since"),
+                isset($settings['sunset']) ? self::moment($settings['sunset'], "{$field}.sunset") : null,
+                $brownouts,
+            );
+        }
+
+        return $deprecations;
+    }
+
+    /**
+     * A date or date and time from config, in UTC unless it names a zone.
+     */
+    private static function moment(mixed $value, string $field): DateTimeImmutable
+    {
+        if ($value instanceof DateTimeInterface) {
+            return DateTimeImmutable::createFromInterface($value);
+        }
+
+        try {
+            if (! is_string($value)) {
+                throw new InvalidArgumentException('Not a string.');
+            }
+
+            return new DateTimeImmutable($value, new DateTimeZone('UTC'));
+        } catch (Throwable $e) {
+            throw new InvalidArgumentException("{$field} needs dates such as \"2027-06-01\" or \"2027-05-04 14:00\".", 0, $e);
+        }
     }
 
     /**
@@ -149,9 +241,35 @@ final readonly class VersionRegistry
         return $this->versions[$date] ?? null;
     }
 
+    /**
+     * Listed as retired, or deprecated and past its sunset.
+     */
     public function isRetired(ApiVersion $version): bool
     {
-        return isset($this->retired[$version->date]);
+        return isset($this->retired[$version->date]) || $this->deprecation($version)?->isSunset(Date::now()) === true;
+    }
+
+    public function deprecation(ApiVersion $version): ?VersionDeprecation
+    {
+        return isset($this->retired[$version->date]) ? null : $this->deprecations[$version->date] ?? null;
+    }
+
+    /**
+     * A short description of the version's state, such as `default, deprecated (sunset 2027-06-01)`.
+     */
+    public function status(ApiVersion $version): string
+    {
+        $deprecation = $this->deprecation($version);
+
+        return implode(', ', array_filter([
+            $this->isUnreleased($version) ? 'unreleased' : null,
+            $version == $this->latest ? 'latest' : null,
+            $version == $this->default ? 'default' : null,
+            $this->isRetired($version) ? 'retired' : null,
+            $deprecation !== null && ! $this->isRetired($version)
+                ? 'deprecated'.($deprecation->sunset === null ? '' : ' (sunset '.$deprecation->sunset->format('Y-m-d').')')
+                : null,
+        ]));
     }
 
     public function isUnreleased(ApiVersion $version): bool

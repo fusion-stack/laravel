@@ -31,4 +31,10 @@ it('rejects invalid version config', function (array $config, string $message): 
     'retired after latest' => [['latest' => '2026-11-30', 'retired' => ['2027-01-15']], 'newer than the latest version'],
     'retired default' => [['latest' => '2026-11-30', 'default' => '2026-06-01', 'retired' => ['2026-06-01']], 'cannot be retired'],
     'retired latest' => [['latest' => '2026-11-30', 'retired' => ['2026-11-30']], 'cannot be retired'],
+    'deprecated latest' => [['latest' => '2026-11-30', 'deprecated' => ['2026-11-30' => []]], 'cannot be deprecated'],
+    'deprecated unknown version' => [['latest' => '2026-11-30', 'deprecated' => ['2026-06-01' => []]], 'is not a version of this API'],
+    'deprecated with another name' => [['latest' => '2026-11-30', 'changes' => ['2026-06-01.atlas' => []], 'deprecated' => ['2026-06-01.borealis' => []]], 'is not a version of this API'],
+    'bad sunset' => [['latest' => '2026-11-30', 'changes' => ['2026-06-01' => []], 'deprecated' => ['2026-06-01' => ['sunset' => 'soon-ish']]], 'deprecated.2026-06-01.sunset needs dates'],
+    'brownout ends before it starts' => [['latest' => '2026-11-30', 'changes' => ['2026-06-01' => []], 'deprecated' => ['2026-06-01' => ['brownouts' => [['start' => '2027-01-02', 'end' => '2027-01-01']]]]], 'ends before it starts'],
+    'keep zero' => [['latest' => '2026-11-30', 'keep' => 0], 'at least 1'],
 ]);

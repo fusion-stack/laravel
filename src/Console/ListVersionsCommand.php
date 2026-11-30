@@ -32,12 +32,6 @@ final class ListVersionsCommand extends Command
         $rows = [];
 
         foreach ($registry->history() as ['version' => $version, 'changes' => $changes]) {
-            $status = array_filter([
-                $registry->isUnreleased($version) ? 'unreleased' : null,
-                $version == $registry->latest ? 'latest' : null,
-                $version == $registry->default ? 'default' : null,
-                $registry->isRetired($version) ? 'retired' : null,
-            ]);
 
             $descriptions = array_map(function (string $class): string {
                 $description = (new $class)->description;
@@ -45,7 +39,7 @@ final class ListVersionsCommand extends Command
                 return '• '.($description === '' ? class_basename($class) : $description);
             }, $changes);
 
-            $rows[] = [(string) $version, implode(', ', $status), count($changes), implode("\n", $descriptions)];
+            $rows[] = [(string) $version, $registry->status($version), count($changes), implode("\n", $descriptions)];
         }
 
         $this->table(['Version', 'Status', 'Changes', 'Description'], $rows);

@@ -10,8 +10,10 @@ use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
 use FusionStack\Laravel\Console\PinApiKeyCommand;
 use FusionStack\Laravel\Console\ReleaseVersionCommand;
+use FusionStack\Laravel\Console\VersionUsageCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
 use FusionStack\Laravel\Http\Middleware\AuthorizeScopes;
+use FusionStack\Laravel\Http\Middleware\Deprecation;
 use FusionStack\Laravel\Http\Middleware\DispatchLegacyController;
 use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
 use FusionStack\Laravel\Http\Middleware\Idempotency;
@@ -51,6 +53,7 @@ final class ApiServiceProvider extends ServiceProvider
         RequestId::class,
         ResolveClient::class,
         ResolveVersion::class,
+        Deprecation::class,
         EnsureRouteInVersion::class,
         RateLimit::class,
         AuthorizeScopes::class,
@@ -119,7 +122,7 @@ final class ApiServiceProvider extends ServiceProvider
             $kernel->addToMiddlewarePriorityBefore([AuthenticatesRequests::class, Authenticate::class], RequestId::class);
             $previous = [AuthenticatesRequests::class, Authenticate::class];
 
-            foreach ([ResolveClient::class, ResolveVersion::class, EnsureRouteInVersion::class, RateLimit::class, AuthorizeScopes::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
+            foreach ([ResolveClient::class, ResolveVersion::class, Deprecation::class, EnsureRouteInVersion::class, RateLimit::class, AuthorizeScopes::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
                 $kernel->addToMiddlewarePriorityAfter($previous, $middleware);
                 $previous = $middleware;
             }
@@ -146,6 +149,7 @@ final class ApiServiceProvider extends ServiceProvider
                 CreateApiKeyCommand::class,
                 ListVersionsCommand::class,
                 PinApiKeyCommand::class,
+                VersionUsageCommand::class,
                 MakeVersionChangeCommand::class,
                 ReleaseVersionCommand::class,
             ]);
