@@ -15,7 +15,8 @@ use stdClass;
  * transformRequest() migrates a payload from the shape before the change to the shape after it;
  * transformResponse() migrates a document back. Both must be pure array operations: no database
  * access and no container lookups. The helpers act on the attributes, relationships and types of
- * the resource objects in `data` and `included` whose type is in $resources. In a plain JSON
+ * the resource objects in `data` and `included` whose type is in $resources, or on all of them
+ * when the change matched by route name alone. In a plain JSON
  * payload, attributes are the top-level keys.
  */
 abstract class VersionChange
@@ -214,7 +215,7 @@ abstract class VersionChange
             }
 
             return $resource;
-        }, $this->resources);
+        }, $this->typesIn($document));
 
         return self::mapErrorPointers($document, fn (array $segments): array => array_slice($segments, 0, 3) === ['data', 'relationships', $from]
             ? ['data', 'relationships', $to, ...array_slice($segments, 3)]
@@ -306,6 +307,18 @@ abstract class VersionChange
     }
 
     /**
+     * The types the helpers act on: the listed types present in the document, or every type
+     * when the change matched by route name alone.
+     *
+     * @param  array<array-key, mixed>  $document
+     * @return list<string>
+     */
+    private function typesIn(array $document): array
+    {
+        return array_values(array_intersect($this->resources, Document::types($document)));
+    }
+
+    /**
      * Apply a callback to the attributes of each matching resource object. An empty attributes
      * object stays an object.
      *
@@ -329,7 +342,7 @@ abstract class VersionChange
             }
 
             return $resource;
-        }, $this->resources);
+        }, $this->typesIn($document));
 
         if (! $errors) {
             return $document;

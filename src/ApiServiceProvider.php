@@ -9,6 +9,7 @@ use FusionStack\Laravel\Caching\CacheDriver;
 use FusionStack\Laravel\Caching\ResponseCacheDriver;
 use FusionStack\Laravel\Console\ChangelogCommand;
 use FusionStack\Laravel\Console\CreateApiKeyCommand;
+use FusionStack\Laravel\Console\CreateWebhookEndpointCommand;
 use FusionStack\Laravel\Console\LintDocsCommand;
 use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
@@ -172,6 +173,7 @@ final class ApiServiceProvider extends ServiceProvider
             $this->commands([
                 ChangelogCommand::class,
                 CreateApiKeyCommand::class,
+                CreateWebhookEndpointCommand::class,
                 LintDocsCommand::class,
                 ListVersionsCommand::class,
                 OpenApiCommand::class,

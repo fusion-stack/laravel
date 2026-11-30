@@ -281,6 +281,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Webhooks
+    |--------------------------------------------------------------------------
+    |
+    | WebhookEvent::dispatch() records a delivery for each active endpoint
+    | that subscribes to the event and queues it on `connection` and `queue`
+    | (null for the defaults). Each delivery is sent in the endpoint's pinned
+    | version, signed with `Webhook-Signature: t=<timestamp>,v1=<hmac>`, and
+    | waits `timeout` seconds for a response.
+    |
+    | A failed delivery is retried after each delay in `backoff` (seconds),
+    | then marked failed. The defaults make 8 attempts over about 23 hours.
+    | The sync queue cannot delay jobs, so there each delivery is tried once.
+    | After `disable_after` deliveries in a row fail, the endpoint is disabled
+    | and WebhookEndpointDisabled is dispatched (null never disables).
+    |
+    */
+
+    'webhooks' => [
+        'connection' => null,
+        'queue' => null,
+        'timeout' => 10,
+        'backoff' => [60, 300, 1800, 3600, 10800, 21600, 43200],
+        'disable_after' => 5,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |
