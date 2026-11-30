@@ -1,0 +1,18 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| API routes
+|--------------------------------------------------------------------------
+|
+| Routes in the fusion-stack middleware group get request IDs, API keys and
+| scopes, rate limits, idempotency, HTTP caching, versioning and JSON:API
+| errors, and appear in the OpenAPI document and the reference at /docs.
+|
+*/
+
+Route::prefix('v1')->middleware('fusion-stack')->group(function (): void {
+    // Route::apiResource('teams', TeamController::class);
+});
