@@ -16,6 +16,7 @@ use FusionStack\Laravel\Http\Middleware\AuthorizeScopes;
 use FusionStack\Laravel\Http\Middleware\Deprecation;
 use FusionStack\Laravel\Http\Middleware\DispatchLegacyController;
 use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
+use FusionStack\Laravel\Http\Middleware\HttpCache;
 use FusionStack\Laravel\Http\Middleware\Idempotency;
 use FusionStack\Laravel\Http\Middleware\RateLimit;
 use FusionStack\Laravel\Http\Middleware\RequestId;
@@ -60,6 +61,7 @@ final class ApiServiceProvider extends ServiceProvider
         Idempotency::class,
         TransformRequest::class,
         TransformResponse::class,
+        HttpCache::class,
         DispatchLegacyController::class,
     ];
 
@@ -122,7 +124,7 @@ final class ApiServiceProvider extends ServiceProvider
             $kernel->addToMiddlewarePriorityBefore([AuthenticatesRequests::class, Authenticate::class], RequestId::class);
             $previous = [AuthenticatesRequests::class, Authenticate::class];
 
-            foreach ([ResolveClient::class, ResolveVersion::class, Deprecation::class, EnsureRouteInVersion::class, RateLimit::class, AuthorizeScopes::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
+            foreach ([ResolveClient::class, ResolveVersion::class, Deprecation::class, EnsureRouteInVersion::class, RateLimit::class, AuthorizeScopes::class, Idempotency::class, TransformRequest::class, TransformResponse::class, HttpCache::class] as $middleware) {
                 $kernel->addToMiddlewarePriorityAfter($previous, $middleware);
                 $previous = $middleware;
             }

@@ -186,6 +186,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | HTTP caching
+    |--------------------------------------------------------------------------
+    |
+    | Successful GET and HEAD responses get a weak ETag, and a request whose
+    | If-None-Match matches it gets a 304 Not Modified with no body. Each API
+    | version has its own ETags. Responses that set their own ETag keep it.
+    |
+    */
+
+    'http_cache' => [
+        'etags' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |
