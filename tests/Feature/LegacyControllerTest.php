@@ -5,7 +5,9 @@ declare(strict_types=1);
 use FusionStack\Laravel\Tests\Fixtures\RenameFullNameToDisplayName;
 use FusionStack\Laravel\Tests\Fixtures\RenameNameToFullName;
 use FusionStack\Laravel\Versioning\VersionChange;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 /** Each action echoes which code served it and the attribute names it received. */
@@ -77,9 +79,11 @@ beforeEach(function (): void {
         ],
     ]]);
 
+    Gate::define('view-customers', fn (?GenericUser $user): bool => $user !== null);
+
     Route::middleware('fusion-stack')->group(function (): void {
         Route::post('customers', [CustomerController::class, 'store'])->name('customers.store');
-        Route::get('customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
+        Route::get('customers/{customer}', [CustomerController::class, 'show'])->name('customers.show')->middleware('can:view-customers');
     });
 });
 
@@ -96,6 +100,8 @@ it('serves older versions from the oldest frozen action, transformed only by old
 ]);
 
 it('passes route parameters to the frozen action and applies the changes older than the freeze', function (): void {
+    $this->actingAs(new GenericUser(['id' => 1]));
+
     $this->getJson('customers/7', ['Api-Version' => '2026-01-01'])
         ->assertOk()
         ->assertExactJson(['data' => ['type' => 'customers', 'id' => '7', 'attributes' => ['name' => 'Ada', 'served_by' => 'before-november']]]);
@@ -103,4 +109,8 @@ it('passes route parameters to the frozen action and applies the changes older t
     $this->getJson('customers/7', ['Api-Version' => '2026-11-30'])
         ->assertOk()
         ->assertJsonPath('data.attributes.served_by', 'current');
+});
+
+it('authorises the route before the frozen action runs', function (): void {
+    $this->getJson('customers/7', ['Api-Version' => '2026-01-01'])->assertForbidden();
 });

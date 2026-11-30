@@ -21,6 +21,7 @@ class ApiException extends RuntimeException
      * @param  ?int  $status  Defaults to the code's status.
      * @param  ?string  $pointer  JSON pointer to the request document member that caused the error.
      * @param  ?string  $parameter  The query parameter that caused the error, such as `filter[status]`.
+     * @param  ?string  $header  The request header that caused the error, such as `Idempotency-Key`.
      * @param  array<string, mixed>  $meta
      * @param  array<string, string>  $links  Error object links, such as `about`.
      * @param  array<string, string>  $headers  Response headers.
@@ -31,6 +32,7 @@ class ApiException extends RuntimeException
         ?int $status = null,
         public readonly ?string $pointer = null,
         public readonly ?string $parameter = null,
+        public readonly ?string $header = null,
         public readonly array $meta = [],
         public readonly array $links = [],
         public readonly array $headers = [],

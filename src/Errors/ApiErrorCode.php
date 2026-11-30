@@ -24,6 +24,9 @@ enum ApiErrorCode: string implements ErrorCode
     case InvalidFilter = 'invalid_filter';
     case InvalidSort = 'invalid_sort';
     case InvalidPage = 'invalid_page';
+    case InvalidIdempotencyKey = 'invalid_idempotency_key';
+    case IdempotencyKeyMismatch = 'idempotency_key_mismatch';
+    case IdempotencyInProgress = 'idempotency_in_progress';
     case HttpError = 'http_error';
     case ServerError = 'server_error';
     case ServiceUnavailable = 'service_unavailable';
@@ -51,14 +54,14 @@ enum ApiErrorCode: string implements ErrorCode
     {
         return match ($this) {
             self::BadRequest, self::InvalidApiVersion, self::HttpError, self::InvalidInclude,
-            self::InvalidFieldset, self::InvalidFilter, self::InvalidSort, self::InvalidPage => 400,
+            self::InvalidFieldset, self::InvalidFilter, self::InvalidSort, self::InvalidPage, self::InvalidIdempotencyKey => 400,
             self::Unauthenticated => 401,
             self::Forbidden => 403,
             self::NotFound => 404,
             self::MethodNotAllowed => 405,
-            self::Conflict => 409,
+            self::Conflict, self::IdempotencyInProgress => 409,
             self::ApiVersionRetired, self::EndpointUnavailableForVersion => 410,
-            self::ValidationFailed => 422,
+            self::ValidationFailed, self::IdempotencyKeyMismatch => 422,
             self::RateLimited => 429,
             self::ServerError => 500,
             self::ServiceUnavailable => 503,
@@ -76,6 +79,9 @@ enum ApiErrorCode: string implements ErrorCode
             self::InvalidFilter => 'Invalid filter',
             self::InvalidSort => 'Invalid sort',
             self::InvalidPage => 'Invalid page parameter',
+            self::InvalidIdempotencyKey => 'Invalid idempotency key',
+            self::IdempotencyKeyMismatch => 'Idempotency key reused',
+            self::IdempotencyInProgress => 'Request in progress',
             self::ValidationFailed => 'Validation failed',
             self::RateLimited => 'Too many requests',
             self::HttpError => 'HTTP error',

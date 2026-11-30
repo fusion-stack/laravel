@@ -10,17 +10,24 @@ use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
 use FusionStack\Laravel\Http\Middleware\DispatchLegacyController;
 use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
+use FusionStack\Laravel\Http\Middleware\Idempotency;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
 use FusionStack\Laravel\Http\Middleware\TransformResponse;
+use FusionStack\Laravel\Idempotency\CacheStore;
+use FusionStack\Laravel\Idempotency\IdempotencyStore;
 use FusionStack\Laravel\Query\PaginationLinks;
 use FusionStack\Laravel\Versioning\VersionRegistry;
 use FusionStack\Laravel\Versioning\VersionResolver;
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Exceptions\Handler;
+use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Routing\Router;
@@ -37,6 +44,7 @@ final class ApiServiceProvider extends ServiceProvider
         RequestId::class,
         ResolveVersion::class,
         EnsureRouteInVersion::class,
+        Idempotency::class,
         TransformRequest::class,
         TransformResponse::class,
         DispatchLegacyController::class,
@@ -53,6 +61,13 @@ final class ApiServiceProvider extends ServiceProvider
             return VersionRegistry::fromConfig($config);
         });
 
+        $this->app->bind(IdempotencyStore::class, function (Application $app): IdempotencyStore {
+            /** @var ?string $store */
+            $store = $app->make('config')->get('api.idempotency.store');
+
+            return new CacheStore($app->make('cache')->store($store));
+        });
+
         $this->app->bind(VersionResolver::class, function (Application $app): VersionResolver {
             /** @var ?string $upgradeGuideUrl */
             $upgradeGuideUrl = $app->make('config')->get('api.versions.upgrade_guide_url');
@@ -64,6 +79,27 @@ final class ApiServiceProvider extends ServiceProvider
     public function boot(Router $router): void
     {
         $router->middlewareGroup('fusion-stack', self::MIDDLEWARE);
+
+        // Laravel sorts route middleware by its priority list, which would otherwise pull
+        // middleware listed with the group, such as auth:sanctum or SubstituteBindings, around
+        // these steps. Listing them keeps their order: the request ID first, authentication
+        // before idempotency (keys are scoped to the user), and legacy controllers after
+        // bindings and authorisation, just before the controller.
+        $kernel = $this->app->make(HttpKernel::class);
+
+        // Testbench's kernel extends Laravel's, so static analysis sees this as always true.
+        /** @phpstan-ignore instanceof.alwaysTrue */
+        if ($kernel instanceof Kernel) {
+            $kernel->addToMiddlewarePriorityBefore([AuthenticatesRequests::class, Authenticate::class], RequestId::class);
+            $previous = [AuthenticatesRequests::class, Authenticate::class];
+
+            foreach ([ResolveVersion::class, EnsureRouteInVersion::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
+                $kernel->addToMiddlewarePriorityAfter($previous, $middleware);
+                $previous = $middleware;
+            }
+
+            $kernel->appendToMiddlewarePriority(DispatchLegacyController::class);
+        }
 
         // JSON:API page links for collections paginated by ApiQuery. Laravel calls this hook on
         // resource collections; other paginators keep Laravel's default pagination information.

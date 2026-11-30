@@ -74,6 +74,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Idempotency
+    |--------------------------------------------------------------------------
+    |
+    | Clients send an Idempotency-Key header to retry a request safely. The
+    | first response with that key is stored and replayed to retries with
+    | `Idempotent-Replayed: true`. Keys are scoped to the authenticated user,
+    | the method and the path. Reusing a key for a different request (body,
+    | query or pinned version) is a 422 `idempotency_key_mismatch`; a retry
+    | while the first request runs is a 409 `idempotency_in_progress`. Only
+    | 2xx and 4xx responses are stored, so a 5xx can be retried.
+    |
+    | `store` is a cache store that supports atomic locks; Redis is
+    | recommended. Null uses the default cache store.
+    |
+    */
+
+    'idempotency' => [
+        'enabled' => true,
+        'methods' => ['POST', 'PATCH', 'DELETE'],
+        'ttl' => 60 * 60 * 24,
+        // How long a request holds its key. Retries within this time get a 409.
+        'lock_seconds' => 60,
+        'store' => null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |
