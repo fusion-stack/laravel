@@ -1,0 +1,32 @@
+{
+    "name": "fusion-stack/laravel",
+    "description": "Fusion Stack: date-based API versioning, JSON:API responses, HTTP caching, idempotency and versioned webhooks for Laravel.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["laravel", "api", "json-api", "versioning", "idempotency", "openapi"],
+    "homepage": "https://fusion-stack.dev",
+    "support": {
+        "issues": "https://github.com/fusion-stack/framework/issues",
+        "source": "https://github.com/fusion-stack/framework"
+    },
+    "require": {
+        "php": "^8.4",
+        "illuminate/contracts": "^13.0",
+        "illuminate/http": "^13.0",
+        "illuminate/support": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "FusionStack\\Laravel\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "FusionStack\\Laravel\\ApiServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
