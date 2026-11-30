@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ApiErrorCode;
+use FusionStack\Laravel\Errors\ErrorCode;
 use FusionStack\Laravel\Http\ApiRequest;
 use FusionStack\Laravel\OpenApi\Describe;
+use FusionStack\Laravel\OpenApi\Description;
 use FusionStack\Laravel\OpenApi\Endpoint;
 use FusionStack\Laravel\OpenApi\Generator;
 use FusionStack\Laravel\OpenApi\RuleSchema;
@@ -23,9 +25,24 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
-enum OpenApiErrorCode: string
+enum OpenApiErrorCode: string implements ErrorCode
 {
+    #[Description('The order has shipped.')]
     case OrderNotCancellable = 'order_not_cancellable';
+    case OrderLocked = 'order_locked';
+    // Replaces the package's description of the same code.
+    #[Description('Our own wording.')]
+    case NotFound = 'not_found';
+
+    public function status(): int
+    {
+        return $this === self::NotFound ? 404 : 409;
+    }
+
+    public function title(): string
+    {
+        return 'Order locked';
+    }
 }
 
 #[Describe('data.type', 'Always orders.')]
@@ -68,7 +85,7 @@ final class OpenApiOrderController
         return new OrderResource(new Order);
     }
 
-    #[RequiresScope('orders:write')]
+    #[RequiresScope('orders:write', 'Change orders.')]
     public function cancel(string $id): OrderResource
     {
         return new OrderResource(new Order);
@@ -250,7 +267,19 @@ it('documents statuses, scopes and errors', function (): void {
         ->and($document['paths']['/orders/{id}']['get']['security'])->toBe([[], ['bearer' => []]])
         ->and($document['components']['schemas']['Error']['properties']['code']['enum'])
         ->toContain('order_not_cancellable', ...array_map(fn (ApiErrorCode $code): string => $code->value, ApiErrorCode::cases()))
-        ->and($document['info'])->toMatchArray(['version' => '2026-06-01']);
+        ->and($document['info'])->toMatchArray(['version' => '2026-06-01'])
+        ->and($document['components']['schemas']['Error']['properties']['code']['x-enumDescriptions'])->toMatchArray([
+            'insufficient_scope' => "403: The API key lacks a scope the endpoint requires. The error's meta lists the required scope.",
+            'order_not_cancellable' => '409: The order has shipped.',
+            // Without a description, the title.
+            'order_locked' => '409: Order locked.',
+            'not_found' => '404: Our own wording.',
+        ])
+        // Every code is described, and listed once.
+        ->and(array_keys($document['components']['schemas']['Error']['properties']['code']['x-enumDescriptions']))
+        ->toBe($document['components']['schemas']['Error']['properties']['code']['enum'])
+        ->and($cancel['description'])->toBe('Requires the `orders:write` scope: Change orders.')
+        ->and($document['components']['securitySchemes']['bearer']['description'])->toEndWith("Scopes:\n\n- `orders:write`: Change orders.");
 });
 
 it('generates without versions while versioning is off', function (): void {

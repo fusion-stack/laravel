@@ -9,6 +9,7 @@ use Closure;
 use Faker\Generator as FakerGenerator;
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ApiErrorCode;
+use FusionStack\Laravel\Errors\ErrorCode;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
 use FusionStack\Laravel\Http\RouteAttributes;
 use FusionStack\Laravel\Query\ApiQuery;
@@ -67,6 +68,9 @@ final class Generator
     /** @var array<string, true> */
     private array $operationIds = [];
 
+    /** @var array<string, string> Scopes the documented routes require, with their descriptions. */
+    private array $scopes = [];
+
     /** @var array<string, true> Schemas built with their model, so typed from its columns and casts. */
     private array $typed = [];
 
@@ -86,6 +90,7 @@ final class Generator
         $this->schemas = [];
         $this->operationIds = [];
         $this->typed = [];
+        $this->scopes = [];
         $paths = [];
 
         foreach ($this->router->getRoutes()->getRoutes() as $route) {
@@ -130,7 +135,7 @@ final class Generator
                 'securitySchemes' => $this->config->get('api.auth.enabled') ? ['bearer' => [
                     'type' => 'http',
                     'scheme' => 'bearer',
-                    'description' => 'An API key (`fs_live_…`) or a token from another configured guard.',
+                    'description' => 'An API key (`fs_live_…`) or a token from another configured guard.'.$this->scopeList(),
                 ]] : null,
             ]),
         ];
@@ -185,7 +190,18 @@ final class Generator
         $model = $query['model'] ?? ($resource === null ? null : $this->modelFor($resource));
         $example = $this->exampleModel($model);
         $status = $endpoint->status ?? ($method === 'POST' && $resource !== null && ! $collection && $route->parameterNames() === [] ? 201 : 200);
-        $scopes = array_map(fn (RequiresScope $scope): string => $scope->scope, $this->attributes($route, $request, RequiresScope::class));
+        $required = $this->attributes($route, $request, RequiresScope::class);
+        $scopes = array_map(fn (RequiresScope $scope): string => $scope->scope, $required);
+
+        foreach ($required as $scope) {
+            $this->scopes[$scope->scope] = ($this->scopes[$scope->scope] ?? '') !== '' ? $this->scopes[$scope->scope] : $scope->description;
+        }
+
+        $scopeNotes = array_map(
+            fn (RequiresScope $scope): string => "Requires the `{$scope->scope}` scope".($scope->description === '' ? '.' : ": {$scope->description}"),
+            $required,
+        );
+        $description = implode("\n\n", array_filter([$endpoint?->description, ...$scopeNotes]));
 
         $parameters = [
             ...array_map(fn (string $name): array => ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']], array_values(array_filter($route->parameterNames(), is_string(...)))),
@@ -202,7 +218,7 @@ final class Generator
         return array_filter([
             'operationId' => $this->operationId($route, $method, $path),
             'summary' => $endpoint->summary ?? Str::of($method.' '.$path)->toString(),
-            'description' => $endpoint?->description,
+            'description' => $description === '' ? null : $description,
             'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
             'parameters' => $parameters === [] ? null : $parameters,
             'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example, $describes),
@@ -1084,23 +1100,30 @@ final class Generator
      */
     private function errorSchemas(): array
     {
-        $codes = array_map(fn (ApiErrorCode $code): string => $code->value, ApiErrorCode::cases());
-        /** @var list<string> $enums */
-        $enums = $this->config->get('api.openapi.error_codes', []);
+        /** @var list<string> $own */
+        $own = $this->config->get('api.openapi.error_codes', []);
+        $enums = [ApiErrorCode::class, ...$own];
+        $descriptions = [];
 
         foreach ($enums as $enum) {
-            if (enum_exists($enum) && is_subclass_of($enum, BackedEnum::class)) {
-                array_push($codes, ...array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases()));
+            if (! enum_exists($enum) || ! is_subclass_of($enum, BackedEnum::class)) {
+                continue;
+            }
+
+            foreach ($enum::cases() as $case) {
+                // Each code once; an application's own case replaces the package's.
+                $text = Description::of($case) ?? ($case instanceof ErrorCode ? $case->title().'.' : '');
+                $descriptions[(string) $case->value] = trim(($case instanceof ErrorCode ? $case->status().': ' : '').$text, ': ');
             }
         }
 
-        $codes = array_values(array_unique($codes));
-        sort($codes);
+        ksort($descriptions);
+        $codes = array_map(strval(...), array_keys($descriptions));
 
         return [
             'Error' => ['type' => 'object', 'required' => ['status', 'code', 'title'], 'properties' => [
                 'status' => ['type' => 'string', 'description' => 'The HTTP status code.'],
-                'code' => ['type' => 'string', 'enum' => $codes, 'description' => 'A stable, machine-readable error code.'],
+                'code' => ['type' => 'string', 'enum' => $codes, 'description' => 'A stable, machine-readable error code.', 'x-enumDescriptions' => $descriptions],
                 'title' => ['type' => 'string'],
                 'detail' => ['type' => 'string'],
                 'source' => ['type' => 'object', 'properties' => [
@@ -1115,6 +1138,25 @@ final class Generator
                 'errors' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Error']],
             ]],
         ];
+    }
+
+    /**
+     * The scopes the documented routes require, as a Markdown list for the security scheme.
+     */
+    private function scopeList(): string
+    {
+        if ($this->scopes === []) {
+            return '';
+        }
+
+        ksort($this->scopes);
+        $lines = array_map(
+            fn (string $scope, string $description): string => "- `{$scope}`".($description === '' ? '' : ": {$description}"),
+            array_keys($this->scopes),
+            $this->scopes,
+        );
+
+        return "\n\nScopes:\n\n".implode("\n", $lines);
     }
 
     /**
