@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel\Versioning;
 
+use Closure;
+use stdClass;
+use Throwable;
+
 /**
  * Migrates request payloads up from the pinned version to the latest, and response documents
  * back down, by applying the changes of every newer version. A client pinned to the latest
@@ -59,6 +63,94 @@ final readonly class Transformer
         }
 
         return $document;
+    }
+
+    /**
+     * The latest version's names for a resource type and, optionally, one of its attributes or
+     * relationships, given the names the pinned version uses. Query parameters name fields, such
+     * as `fields[customers]=name` or `sort=-name`, so they migrate with the same changes as bodies.
+     *
+     * @return array{string, string|null} The type and the field.
+     */
+    public function upgradeName(RequestContext $context, string $type, ?string $field = null): array
+    {
+        $route = $context->request->route()?->getName();
+
+        foreach ($this->registry->changesAfter($context->version) as $class) {
+            $change = new $class;
+
+            if ($change->appliesTo([$type], $route)) {
+                [$type, $field] = self::probe(fn (array $document): array => $change->transformRequest($document, $context), $type, $field);
+            }
+        }
+
+        return [$type, $field];
+    }
+
+    /**
+     * The pinned version's names for a resource type and, optionally, one of its attributes or
+     * relationships, given the latest version's names. The reverse of upgradeName(), for naming
+     * fields in errors the way the client knows them.
+     *
+     * @return array{string, string|null} The type and the field.
+     */
+    public function downgradeName(ResponseContext $context, string $type, ?string $field = null): array
+    {
+        $route = $context->request->route()?->getName();
+
+        foreach (array_reverse($this->registry->changesAfter($context->version)) as $class) {
+            $change = new $class;
+
+            if ($change->appliesTo([$type], $route)) {
+                [$type, $field] = self::probe(fn (array $document): array => $change->transformResponse($document, $context), $type, $field);
+            }
+        }
+
+        return [$type, $field];
+    }
+
+    /**
+     * Run a change over a document holding one resource of the type, whose attribute and
+     * relationship named $field hold markers, and read the names the markers end up under. A
+     * field the change removes, or a change that fails on the probe, leaves the names as they are.
+     *
+     * @param  Closure(array<array-key, mixed>): array<array-key, mixed>  $transform
+     * @return array{string, string|null}
+     */
+    private static function probe(Closure $transform, string $type, ?string $field): array
+    {
+        $attribute = new stdClass;
+        $relationship = new stdClass;
+        $resource = ['type' => $type];
+
+        if ($field !== null) {
+            $resource['attributes'] = [$field => $attribute];
+            $resource['relationships'] = [$field => ['data' => $relationship]];
+        }
+
+        try {
+            $data = $transform(['data' => $resource])['data'] ?? null;
+        } catch (Throwable) {
+            return [$type, $field];
+        }
+
+        if (! is_array($data)) {
+            return [$type, $field];
+        }
+
+        $type = is_string($data['type'] ?? null) ? $data['type'] : $type;
+
+        if ($field !== null) {
+            $paths = [
+                is_array($data['attributes'] ?? null) ? Document::find($data['attributes'], $attribute) : null,
+                is_array($data['relationships'] ?? null) ? array_slice(Document::find($data['relationships'], $relationship) ?? [], 0, 1) : null,
+            ];
+            // Whichever marker moved: a field is an attribute or a relationship, not both.
+            $moved = array_find($paths, fn (?array $path): bool => $path !== null && $path !== [] && $path !== [$field]);
+            $field = $moved === null ? $field : implode('.', $moved);
+        }
+
+        return [$type, $field];
     }
 
     /**

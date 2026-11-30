@@ -7,7 +7,11 @@ use FusionStack\Laravel\Tests\Fixtures\Query\OffsetOrderQuery;
 use FusionStack\Laravel\Tests\Fixtures\Query\Order;
 use FusionStack\Laravel\Tests\Fixtures\Query\OrderQuery;
 use FusionStack\Laravel\Tests\Fixtures\Query\OrderResource;
+use FusionStack\Laravel\Tests\Fixtures\Query\RenameClientsToCustomers;
+use FusionStack\Laravel\Tests\Fixtures\Query\RenameCustomerPurchasesToOrders;
+use FusionStack\Laravel\Tests\Fixtures\Query\RenameOrderAmountToTotal;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -177,3 +181,77 @@ it('paginates by offset', function (string $uri, array $links, array $meta): voi
 it('rejects cursor parameters with offset pagination', function (): void {
     $this->getJson('offset-orders?page[after]=x')->assertStatus(400)->assertJsonPath('errors.0.source.parameter', 'page[after]');
 });
+
+/*
+ * Version history for the translation tests:
+ *   2026-01-01  orders have `amount` and `buyer`; customers are `clients` with `purchases`
+ *   2026-06-01  `clients` renamed to `customers`, `buyer` to `customer`
+ *   2026-11-30  `amount` renamed to `total`, `purchases` to `orders` (latest)
+ * The 2026-11-30 changes are scoped to the latest type names, so translating `fields[clients]`
+ * and `include=buyer.purchases` must follow the type rename and the relationship to customers.
+ */
+function versionedQueries(): void
+{
+    config(['api.versions' => [
+        'enabled' => true,
+        'latest' => '2026-11-30',
+        'changes' => [
+            '2026-01-01' => [],
+            '2026-06-01' => [RenameClientsToCustomers::class],
+            '2026-11-30' => [RenameOrderAmountToTotal::class, RenameCustomerPurchasesToOrders::class],
+        ],
+    ]]);
+}
+
+it('translates query parameters from an older version, keeping its names in page links', function (): void {
+    versionedQueries();
+    $headers = ['Api-Version' => '2026-01-01'];
+
+    $response = $this->getJson('orders?sort=-amount&filter[amount][gte]=200&include=buyer.purchases'
+        .'&fields[orders]=reference,amount,buyer&fields[clients]=name,purchases&page[size]=2', $headers)->assertOk();
+    $client = collect($response->json('included'))->firstWhere('type', 'clients');
+
+    expect(ids($response))->toBe([7, 3])
+        ->and($response->json('data.0.attributes'))->toBe(['reference' => 'ORD-07', 'amount' => 300])
+        ->and(array_keys($response->json('data.0.relationships')))->toBe(['buyer'])
+        ->and($client['attributes'])->toBe(['name' => 'Grace'])
+        ->and(array_keys($client['relationships']))->toBe(['purchases']);
+
+    parse_str((string) parse_url($next = $response->json('links.next'), PHP_URL_QUERY), $query);
+
+    expect(Arr::except($query, 'page'))->toBe([
+        'sort' => '-amount',
+        'filter' => ['amount' => ['gte' => '200']],
+        'include' => 'buyer.purchases',
+        'fields' => ['orders' => 'reference,amount,buyer', 'clients' => 'name,purchases'],
+    ])->and(ids($this->getJson($next, $headers)->assertOk()))->toBe([2, 5]);
+});
+
+it('translates only the changes after the pinned version', function (): void {
+    versionedQueries();
+
+    $this->getJson('orders?sort=amount&include=customer.purchases&page[size]=1', ['Api-Version' => '2026-06-01'])
+        ->assertOk()
+        ->assertJsonPath('data.0.id', '4')
+        ->assertJsonPath('included.0.type', 'customers');
+
+    $this->getJson('orders?sort=amount', ['Api-Version' => '2026-11-30'])
+        ->assertStatus(400)
+        ->assertJsonPath('errors.0.detail', 'Results cannot be sorted by [amount]. Available: total, reference.');
+});
+
+it('names fields in errors as the pinned version does', function (string $query, string $parameter, string $detail): void {
+    versionedQueries();
+
+    $this->getJson("orders?{$query}", ['Api-Version' => '2026-01-01'])
+        ->assertStatus(400)
+        ->assertJsonPath('errors.0.source', ['parameter' => $parameter])
+        ->assertJsonPath('errors.0.detail', $detail);
+})->with([
+    'operator' => ['filter[amount][eq]=1', 'filter[amount][eq]', '[amount] does not support [eq]. Available: gte, lte, gt, lt.'],
+    'filter' => ['filter[secret]=1', 'filter[secret]', '[secret] is not a filter. Available: status, amount, reference.'],
+    'sort' => ['sort=secret', 'sort', 'Results cannot be sorted by [secret]. Available: amount, reference.'],
+    'include' => ['include=buyer.secrets', 'include', '[buyer.secrets] cannot be included. Available: buyer.purchases.'],
+    'field' => ['fields[clients]=secret', 'fields[clients]', '[secret] is not a field of clients. Available: name, purchases.'],
+    'fieldset type' => ['fields[secrets]=a', 'fields[secrets]', '[secrets] has no fields to select. Available: orders, clients.'],
+]);

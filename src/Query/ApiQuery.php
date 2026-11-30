@@ -4,24 +4,33 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel\Query;
 
+use Closure;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
+use FusionStack\Laravel\Versioning\ApiVersion;
+use FusionStack\Laravel\Versioning\RequestContext;
+use FusionStack\Laravel\Versioning\ResponseContext;
+use FusionStack\Laravel\Versioning\Transformer;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use UnexpectedValueException;
 
 /**
  * The query behind a JSON:API endpoint: which includes, sparse fieldsets, filters and sorts
  * clients may use, and how results are paginated. Anything not listed is rejected with a 400
- * error naming the query parameter. Inject a subclass into a controller action:
+ * error naming the query parameter. Clients pinned to an older version use that version's names
+ * for types, fields, filters, sorts and includes; the version changes translate them, so the
+ * lists here use the latest names. Inject a subclass into a controller action:
  *
  *     public function index(OrderQuery $query) { return OrderResource::collection($query->paginate()); }
  *     public function show(OrderQuery $query, string $id) { return new OrderResource($query->find($id)); }
@@ -35,10 +44,22 @@ abstract class ApiQuery
      */
     public const string PAGINATOR = 'fusion-stack-page';
 
+    /**
+     * The request attribute holding the query string as the client sent it, before translation
+     * to the latest version's names. Page links use it.
+     */
+    public const string CLIENT_QUERY = 'fusion-stack.client-query';
+
     private const array OPERATORS = ['eq' => '=', 'ne' => '!=', 'gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<=', 'in' => 'in'];
 
     /** @var class-string<TModel> */
     protected string $model;
+
+    /**
+     * The resource type the endpoint returns, for translating query parameters for clients
+     * pinned to older versions. Null derives it from the model, as JsonApiResource does.
+     */
+    protected ?string $type = null;
 
     /**
      * Relationship paths clients may include, such as `customer` or `customer.orders`. Listing
@@ -80,11 +101,24 @@ abstract class ApiQuery
     /** Offset pagination only: count the total, which costs a query. */
     protected bool $withTotal = false;
 
+    /** Set when version changes apply to the client's pinned version. */
+    private ?Transformer $transformer = null;
+
+    private ?ApiVersion $version = null;
+
     public function __construct(
         protected readonly Request $request,
         private readonly Repository $config,
         private readonly Container $container,
-    ) {}
+    ) {
+        $version = $request->attributes->get(ApiVersion::class);
+
+        if ($version instanceof ApiVersion && ($transformer = $container->make(Transformer::class))->hasChangesAfter($version)) {
+            $this->transformer = $transformer;
+            $this->version = $version;
+            $this->translateQuery();
+        }
+    }
 
     /**
      * Restrict the query to the records the caller may see. Applied before filters, sorts and
@@ -178,13 +212,12 @@ abstract class ApiQuery
             $path = trim($path);
 
             if (substr_count($path, '.') >= $maxDepth) {
-                throw $this->error(ApiErrorCode::InvalidInclude, 'include', "[{$path}] is nested more than {$maxDepth} levels deep.");
+                throw $this->error(ApiErrorCode::InvalidInclude, 'include', "[{$this->translatePath($path, false)}] is nested more than {$maxDepth} levels deep.");
             }
 
-            $allowed = array_any($this->includes, fn (string $allowed): bool => $allowed === $path || str_starts_with($allowed, $path.'.'));
-
-            if ($path === '' || ! $allowed) {
-                throw $this->error(ApiErrorCode::InvalidInclude, 'include', "[{$path}] cannot be included.".$this->available($this->includes));
+            if ($path === '' || ! $this->allowsInclude($path)) {
+                throw $this->error(ApiErrorCode::InvalidInclude, 'include', "[{$this->translatePath($path, false)}] cannot be included."
+                    .$this->available(array_map(fn (string $path): string => $this->translatePath($path, false), $this->includes)));
             }
         }
     }
@@ -202,11 +235,14 @@ abstract class ApiQuery
         }
 
         foreach ($fieldsets as $type => $fields) {
-            $parameter = "fields[{$type}]";
+            $type = (string) $type;
+            $clientType = $this->clientName($type);
+            $parameter = "fields[{$clientType}]";
             $allowed = $this->fields[$type] ?? null;
 
             if ($allowed === null) {
-                throw $this->error(ApiErrorCode::InvalidFieldset, $parameter, "[{$type}] has no fields to select.".$this->available(array_keys($this->fields)));
+                throw $this->error(ApiErrorCode::InvalidFieldset, $parameter, "[{$clientType}] has no fields to select."
+                    .$this->available(array_map(fn (string $type): string => $this->clientName($type), array_keys($this->fields))));
             }
 
             if (! is_string($fields)) {
@@ -215,7 +251,8 @@ abstract class ApiQuery
 
             foreach ($fields === '' ? [] : explode(',', $fields) as $field) {
                 if (! in_array($field, $allowed, true)) {
-                    throw $this->error(ApiErrorCode::InvalidFieldset, $parameter, "[{$field}] is not a field of {$type}.".$this->available($allowed));
+                    throw $this->error(ApiErrorCode::InvalidFieldset, $parameter, "[{$this->clientName($type, $field)}] is not a field of {$clientType}."
+                        .$this->available(array_map(fn (string $field): string => $this->clientName($type, $field), $allowed)));
                 }
             }
         }
@@ -238,10 +275,12 @@ abstract class ApiQuery
 
         foreach ($filters as $name => $conditions) {
             $name = (string) $name;
+            $clientName = $this->clientName($this->type(), $name);
             $definition = $this->filters[$name] ?? null;
 
             if ($definition === null) {
-                throw $this->error(ApiErrorCode::InvalidFilter, "filter[{$name}]", "[{$name}] is not a filter.".$this->available(array_keys($this->filters)));
+                throw $this->error(ApiErrorCode::InvalidFilter, "filter[{$clientName}]", "[{$clientName}] is not a filter."
+                    .$this->available(array_map(fn (string $name): string => $this->clientName($this->type(), $name), array_keys($this->filters))));
             }
 
             $filter = is_string($definition) ? $this->filter($definition) : null;
@@ -249,10 +288,10 @@ abstract class ApiQuery
 
             foreach (is_array($conditions) ? $conditions : ['eq' => $conditions] as $operator => $value) {
                 $operator = (string) $operator;
-                $parameter = is_array($conditions) ? "filter[{$name}][{$operator}]" : "filter[{$name}]";
+                $parameter = is_array($conditions) ? "filter[{$clientName}][{$operator}]" : "filter[{$clientName}]";
 
                 if (! in_array($operator, $operators, true)) {
-                    throw $this->error(ApiErrorCode::InvalidFilter, $parameter, "[{$name}] does not support [{$operator}].".$this->available($operators));
+                    throw $this->error(ApiErrorCode::InvalidFilter, $parameter, "[{$clientName}] does not support [{$operator}].".$this->available($operators));
                 }
 
                 if (! is_string($value)) {
@@ -297,7 +336,8 @@ abstract class ApiQuery
             $column = ltrim($field, '-');
 
             if ($sort !== null && ! in_array($column, $this->sorts, true)) {
-                throw $this->error(ApiErrorCode::InvalidSort, 'sort', "Results cannot be sorted by [{$column}].".$this->available($this->sorts));
+                throw $this->error(ApiErrorCode::InvalidSort, 'sort', "Results cannot be sorted by [{$this->clientName($this->type(), $column)}]."
+                    .$this->available(array_map(fn (string $column): string => $this->clientName($this->type(), $column), $this->sorts)));
             }
 
             $query->orderBy($query->qualifyColumn($column), $direction);
@@ -393,6 +433,155 @@ abstract class ApiQuery
         }
 
         return null;
+    }
+
+    /**
+     * Rewrite the query string from the names the client's version uses to the latest names, so
+     * this class and the JsonApiResource reading `fields` and `include` see only the latest names.
+     * Runs once per request.
+     */
+    private function translateQuery(): void
+    {
+        if ($this->request->attributes->has(self::CLIENT_QUERY)) {
+            return;
+        }
+
+        $query = $this->request->query->all();
+        $this->request->attributes->set(self::CLIENT_QUERY, $query);
+        $type = $this->clientName($this->type());
+        $field = fn (string $type): Closure => fn (string $field): string => $this->latestName($type, $field)[1] ?? $field;
+
+        if (is_array($query['fields'] ?? null)) {
+            $fieldsets = [];
+
+            foreach ($query['fields'] as $fieldsType => $fields) {
+                $fieldsType = (string) $fieldsType;
+                $fieldsets[$this->latestName($fieldsType)[0]] = is_string($fields) ? self::mapList($fields, $field($fieldsType)) : $fields;
+            }
+
+            $query['fields'] = $fieldsets;
+        }
+
+        if (is_string($query['sort'] ?? null)) {
+            $query['sort'] = self::mapList($query['sort'], fn (string $sort): string => str_starts_with($sort, '-')
+                ? '-'.$field($type)(substr($sort, 1))
+                : $field($type)($sort));
+        }
+
+        if (is_array($query['filter'] ?? null)) {
+            $query['filter'] = array_combine(
+                array_map(fn (int|string $name): string => $field($type)((string) $name), array_keys($query['filter'])),
+                $query['filter'],
+            );
+        }
+
+        if (is_string($query['include'] ?? null)) {
+            $query['include'] = self::mapList($query['include'], fn (string $path): string => $this->translatePath($path, true));
+        }
+
+        $this->request->query->replace($query);
+    }
+
+    /**
+     * Translate an include path between the client's names and the latest names, one segment at
+     * a time, following the model's relationships to learn each segment's resource type.
+     */
+    private function translatePath(string $path, bool $toLatest): string
+    {
+        $model = new $this->model;
+        $type = $this->type();
+        $translated = [];
+        $latest = [];
+
+        foreach (explode('.', $path) as $segment) {
+            if ($model === null) {
+                $translated[] = $segment;
+
+                continue;
+            }
+
+            $name = $toLatest
+                ? $this->latestName($this->clientName($type), $segment)[1] ?? $segment
+                : $this->clientName($type, $segment);
+            $translated[] = $name;
+            $latest[] = $toLatest ? $name : $segment;
+            $model = $this->related($model, implode('.', $latest));
+            $type = $model === null ? $type : self::typeOf($model);
+        }
+
+        return implode('.', $translated);
+    }
+
+    /**
+     * The model at the end of an include path, using the latest names. Only allowed paths are
+     * followed, so a client cannot make this call an arbitrary model method.
+     */
+    private function related(Model $model, string $path): ?Model
+    {
+        $method = Str::afterLast($path, '.');
+
+        if (! $this->allowsInclude($path) || ! method_exists($model, $method)) {
+            return null;
+        }
+
+        $relation = $model->{$method}();
+
+        return $relation instanceof Relation ? $relation->getRelated() : null;
+    }
+
+    private function allowsInclude(string $path): bool
+    {
+        return array_any($this->includes, fn (string $allowed): bool => $allowed === $path || str_starts_with($allowed, $path.'.'));
+    }
+
+    private function type(): string
+    {
+        return $this->type ?? self::typeOf(new $this->model);
+    }
+
+    private static function typeOf(Model $model): string
+    {
+        $alias = Relation::getMorphAlias($model::class);
+
+        return Str::of($alias !== $model::class ? (string) $alias : class_basename($model))->snake()->pluralStudly()->toString();
+    }
+
+    /**
+     * The latest names for a type, and optionally one of its fields, named as the client's version
+     * names them.
+     *
+     * @return array{string, string|null}
+     */
+    private function latestName(string $type, ?string $field = null): array
+    {
+        return $this->transformer === null || $this->version === null
+            ? [$type, $field]
+            : $this->transformer->upgradeName(new RequestContext($this->request, $this->version), $type, $field);
+    }
+
+    /**
+     * The client's version's name for a type, or for one of its fields when $field is given, from
+     * the latest names. Errors use it.
+     */
+    private function clientName(string $type, ?string $field = null): string
+    {
+        if ($this->transformer === null || $this->version === null) {
+            return $field ?? $type;
+        }
+
+        [$type, $field] = $this->transformer->downgradeName(new ResponseContext($this->request, $this->version, 400), $type, $field);
+
+        return $field ?? $type;
+    }
+
+    /**
+     * Map each entry of a comma-separated list, keeping empty entries for validation to reject.
+     *
+     * @param  Closure(string): string  $map
+     */
+    private static function mapList(string $list, Closure $map): string
+    {
+        return implode(',', array_map(fn (string $entry): string => $entry === '' ? '' : $map($entry), explode(',', $list)));
     }
 
     /**

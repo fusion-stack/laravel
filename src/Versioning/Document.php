@@ -75,6 +75,27 @@ final class Document
     }
 
     /**
+     * The path to a value in a nested array.
+     *
+     * @param  array<array-key, mixed>  $array
+     * @return list<string>|null
+     */
+    public static function find(array $array, object $marker): ?array
+    {
+        foreach ($array as $key => $value) {
+            if ($value === $marker) {
+                return [(string) $key];
+            }
+
+            if (is_array($value) && ($path = self::find($value, $marker)) !== null) {
+                return [(string) $key, ...$path];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Decode JSON into arrays, keeping empty objects as stdClass so `{}` stays `{}` when the
      * document is encoded again.
      */

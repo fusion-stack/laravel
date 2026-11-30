@@ -28,7 +28,9 @@ final class PaginationLinks
     public static function for(mixed $collection, Request $request): ?array
     {
         $paginator = $collection instanceof ResourceCollection ? $collection->resource : null;
-        $query = Arr::except($request->query(), 'page');
+        // The client's own names, which ApiQuery may have translated to the latest version's.
+        $query = $request->attributes->get(ApiQuery::CLIENT_QUERY);
+        $query = Arr::except(is_array($query) ? $query : $request->query(), 'page');
 
         if ($paginator instanceof AbstractCursorPaginator && $paginator->getCursorName() === ApiQuery::PAGINATOR) {
             $url = self::url($paginator->path(), $query, ['size' => $paginator->perPage()]);

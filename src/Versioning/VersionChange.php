@@ -338,7 +338,7 @@ abstract class VersionChange
             $marker = new stdClass;
             $placeholder = [];
             Arr::set($placeholder, implode('.', $path), $marker);
-            $moved = self::find($callback($placeholder), $marker);
+            $moved = Document::find($callback($placeholder), $marker);
 
             return $moved === null ? $segments : [...$prefix, ...$moved];
         });
@@ -384,27 +384,6 @@ abstract class VersionChange
         $document['errors'] = $errors;
 
         return $document;
-    }
-
-    /**
-     * The path to a value in a nested array.
-     *
-     * @param  array<array-key, mixed>  $array
-     * @return list<string>|null
-     */
-    private static function find(array $array, object $marker): ?array
-    {
-        foreach ($array as $key => $value) {
-            if ($value === $marker) {
-                return [(string) $key];
-            }
-
-            if (is_array($value) && ($path = self::find($value, $marker)) !== null) {
-                return [(string) $key, ...$path];
-            }
-        }
-
-        return null;
     }
 
     /**
