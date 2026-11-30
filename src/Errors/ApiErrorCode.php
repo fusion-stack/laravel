@@ -19,6 +19,11 @@ enum ApiErrorCode: string implements ErrorCode
     case InvalidApiVersion = 'invalid_api_version';
     case ApiVersionRetired = 'api_version_retired';
     case EndpointUnavailableForVersion = 'endpoint_unavailable_for_version';
+    case InvalidInclude = 'invalid_include';
+    case InvalidFieldset = 'invalid_fieldset';
+    case InvalidFilter = 'invalid_filter';
+    case InvalidSort = 'invalid_sort';
+    case InvalidPage = 'invalid_page';
     case HttpError = 'http_error';
     case ServerError = 'server_error';
     case ServiceUnavailable = 'service_unavailable';
@@ -45,7 +50,8 @@ enum ApiErrorCode: string implements ErrorCode
     public function status(): int
     {
         return match ($this) {
-            self::BadRequest, self::InvalidApiVersion, self::HttpError => 400,
+            self::BadRequest, self::InvalidApiVersion, self::HttpError, self::InvalidInclude,
+            self::InvalidFieldset, self::InvalidFilter, self::InvalidSort, self::InvalidPage => 400,
             self::Unauthenticated => 401,
             self::Forbidden => 403,
             self::NotFound => 404,
@@ -65,6 +71,11 @@ enum ApiErrorCode: string implements ErrorCode
             self::InvalidApiVersion => 'Invalid API version',
             self::ApiVersionRetired => 'API version retired',
             self::EndpointUnavailableForVersion => 'Endpoint unavailable for this API version',
+            self::InvalidInclude => 'Invalid include',
+            self::InvalidFieldset => 'Invalid sparse fieldset',
+            self::InvalidFilter => 'Invalid filter',
+            self::InvalidSort => 'Invalid sort',
+            self::InvalidPage => 'Invalid page parameter',
             self::ValidationFailed => 'Validation failed',
             self::RateLimited => 'Too many requests',
             self::HttpError => 'HTTP error',

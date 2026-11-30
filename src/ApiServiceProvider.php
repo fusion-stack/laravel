@@ -13,6 +13,7 @@ use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
 use FusionStack\Laravel\Http\Middleware\TransformResponse;
+use FusionStack\Laravel\Query\PaginationLinks;
 use FusionStack\Laravel\Versioning\VersionRegistry;
 use FusionStack\Laravel\Versioning\VersionResolver;
 use Illuminate\Container\Container;
@@ -20,6 +21,7 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
 use Throwable;
@@ -60,6 +62,12 @@ final class ApiServiceProvider extends ServiceProvider
     public function boot(Router $router): void
     {
         $router->middlewareGroup('fusion-stack', self::MIDDLEWARE);
+
+        // JSON:API page links for collections paginated by ApiQuery. Laravel calls this hook on
+        // resource collections; other paginators keep Laravel's default pagination information.
+        ResourceCollection::macro('paginationInformation', function (Request $request, array $paginated, array $default): array {
+            return PaginationLinks::for($this, $request) ?? $default;
+        });
 
         $this->callAfterResolving(ExceptionHandler::class, function (ExceptionHandler $handler): void {
             if ($handler instanceof Handler) {

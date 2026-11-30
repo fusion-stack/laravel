@@ -45,7 +45,7 @@ final readonly class ExceptionRenderer
         [$status, $errors, $headers] = match (true) {
             $e instanceof ApiException => [$e->status, [$this->error(
                 $e->errorCode, $e->status, $e->getMessage(),
-                $e->pointer === null ? [] : ['pointer' => $e->pointer], $e->links, $e->meta,
+                array_filter(['pointer' => $e->pointer, 'parameter' => $e->parameter], is_string(...)), $e->links, $e->meta,
             )], $e->headers],
             $e instanceof ValidationException => [$e->status, $this->validationErrors($e, $request), []],
             $e instanceof AuthenticationException => [401, [$this->error(ApiErrorCode::Unauthenticated, 401, $e->getMessage())], []],
