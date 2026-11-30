@@ -1,6 +1,9 @@
 <?php
 
 declare(strict_types=1);
+use FusionStack\Laravel\Auth\Resolvers\ApiKeyResolver;
+use FusionStack\Laravel\Auth\Resolvers\AttributeResolver;
+use FusionStack\Laravel\Auth\Resolvers\SanctumResolver;
 
 return [
 
@@ -17,6 +20,38 @@ return [
 
     'request_id' => [
         'enabled' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Clients
+    |--------------------------------------------------------------------------
+    |
+    | Each request tries `guards` in order; the first that authenticates it
+    | becomes the request's guard, and its resolver maps the identity to an
+    | ApiClient: client ID, scopes, pinned version and rate limit tier.
+    | Guards the application does not define are skipped, so `sanctum` costs
+    | nothing without Laravel Sanctum. The `api_key` guard is built in: send
+    | `Authorization: Bearer fs_live_…`.
+    |
+    | Guards without a resolver use `resolver`, which reads the attributes in
+    | `attributes` from the authenticated model or token claims.
+    |
+    */
+
+    'auth' => [
+        'enabled' => true,
+        'guards' => ['api_key', 'sanctum'],
+        'resolvers' => [
+            'api_key' => ApiKeyResolver::class,
+            'sanctum' => SanctumResolver::class,
+        ],
+        'resolver' => AttributeResolver::class,
+        'attributes' => [
+            'scopes' => 'api_scopes',
+            'version' => 'api_version',
+            'rate_limit_tier' => 'api_rate_limit_tier',
+        ],
     ],
 
     /*

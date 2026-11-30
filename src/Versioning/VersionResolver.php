@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel\Versioning;
 
+use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
 use Illuminate\Http\Request;
@@ -20,14 +21,18 @@ final readonly class VersionResolver
     ) {}
 
     /**
-     * Resolve the version a request is pinned to: the `Api-Version` header when present, otherwise
-     * the default version.
+     * Resolve the version a request is pinned to: the `Api-Version` header when present, then the
+     * client's pinned version, then the default version.
      *
-     * @throws ApiException When the header names an unknown or retired version.
+     * @throws ApiException When the header or pin names an unknown or retired version.
      */
     public function resolve(Request $request): ApiVersion
     {
         $header = trim((string) $request->headers->get(self::HEADER));
+
+        if ($header === '') {
+            $header = (string) ApiClient::current($request)?->version;
+        }
 
         if ($header === '') {
             return $this->registry->default;

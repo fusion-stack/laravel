@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel;
 
+use FusionStack\Laravel\Auth\ApiKey;
+use FusionStack\Laravel\Console\CreateApiKeyCommand;
 use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
+use FusionStack\Laravel\Console\PinApiKeyCommand;
 use FusionStack\Laravel\Console\ReleaseVersionCommand;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
+use FusionStack\Laravel\Http\Middleware\AuthorizeScopes;
 use FusionStack\Laravel\Http\Middleware\DispatchLegacyController;
 use FusionStack\Laravel\Http\Middleware\EnsureRouteInVersion;
 use FusionStack\Laravel\Http\Middleware\Idempotency;
 use FusionStack\Laravel\Http\Middleware\RequestId;
+use FusionStack\Laravel\Http\Middleware\ResolveClient;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
 use FusionStack\Laravel\Http\Middleware\TransformResponse;
@@ -31,6 +36,7 @@ use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\ServiceProvider;
 use Throwable;
 
@@ -42,8 +48,10 @@ final class ApiServiceProvider extends ServiceProvider
      */
     public const array MIDDLEWARE = [
         RequestId::class,
+        ResolveClient::class,
         ResolveVersion::class,
         EnsureRouteInVersion::class,
+        AuthorizeScopes::class,
         Idempotency::class,
         TransformRequest::class,
         TransformResponse::class,
@@ -79,6 +87,22 @@ final class ApiServiceProvider extends ServiceProvider
     public function boot(Router $router): void
     {
         $router->middlewareGroup('fusion-stack', self::MIDDLEWARE);
+        // `scope:orders:write` for routes without a controller to put #[RequiresScope] on.
+        $router->aliasMiddleware('scope', AuthorizeScopes::class);
+
+        // The built-in api_key guard, unless the application defines its own.
+        Auth::viaRequest('fusion-stack-api-key', function (Request $request): ?ApiKey {
+            $token = $request->bearerToken();
+
+            return $token === null ? null : ApiKey::findByToken($token)?->touchLastUsed();
+        });
+
+        if ($this->app->make('config')->get('auth.guards.api_key') === null) {
+            $this->app->make('config')->set('auth.guards.api_key', ['driver' => 'fusion-stack-api-key']);
+        }
+
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->publishesMigrations([__DIR__.'/../database/migrations' => $this->app->databasePath('migrations')], 'fusion-stack-migrations');
 
         // Laravel sorts route middleware by its priority list, which would otherwise pull
         // middleware listed with the group, such as auth:sanctum or SubstituteBindings, around
@@ -93,7 +117,7 @@ final class ApiServiceProvider extends ServiceProvider
             $kernel->addToMiddlewarePriorityBefore([AuthenticatesRequests::class, Authenticate::class], RequestId::class);
             $previous = [AuthenticatesRequests::class, Authenticate::class];
 
-            foreach ([ResolveVersion::class, EnsureRouteInVersion::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
+            foreach ([ResolveClient::class, ResolveVersion::class, EnsureRouteInVersion::class, AuthorizeScopes::class, Idempotency::class, TransformRequest::class, TransformResponse::class] as $middleware) {
                 $kernel->addToMiddlewarePriorityAfter($previous, $middleware);
                 $previous = $middleware;
             }
@@ -117,7 +141,9 @@ final class ApiServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->commands([
+                CreateApiKeyCommand::class,
                 ListVersionsCommand::class,
+                PinApiKeyCommand::class,
                 MakeVersionChangeCommand::class,
                 ReleaseVersionCommand::class,
             ]);

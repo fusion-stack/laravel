@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FusionStack\Laravel\Query;
 
 use Closure;
+use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
 use FusionStack\Laravel\Versioning\ApiVersion;
@@ -121,12 +122,13 @@ abstract class ApiQuery
     }
 
     /**
-     * Restrict the query to the records the caller may see. Applied before filters, sorts and
-     * pagination, so no query parameter can reach past it.
+     * Restrict the query to the records the caller may see, such as by account or tenant.
+     * Applied before filters, sorts and pagination, so no query parameter can reach past it.
      *
      * @param  Builder<TModel>  $query
+     * @param  ?ApiClient  $client  Null for a guest.
      */
-    protected function scope(Builder $query): void {}
+    protected function scope(Builder $query, ?ApiClient $client): void {}
 
     /**
      * The scoped, filtered and sorted query.
@@ -188,7 +190,7 @@ abstract class ApiQuery
         $this->validateIncludes();
 
         $query = $this->model::query();
-        $this->scope($query);
+        $this->scope($query, ApiClient::current($this->request));
 
         return $query;
     }

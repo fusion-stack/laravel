@@ -11,6 +11,7 @@ enum ApiErrorCode: string implements ErrorCode
     case BadRequest = 'bad_request';
     case Unauthenticated = 'unauthenticated';
     case Forbidden = 'forbidden';
+    case InsufficientScope = 'insufficient_scope';
     case NotFound = 'not_found';
     case MethodNotAllowed = 'method_not_allowed';
     case Conflict = 'conflict';
@@ -56,7 +57,7 @@ enum ApiErrorCode: string implements ErrorCode
             self::BadRequest, self::InvalidApiVersion, self::HttpError, self::InvalidInclude,
             self::InvalidFieldset, self::InvalidFilter, self::InvalidSort, self::InvalidPage, self::InvalidIdempotencyKey => 400,
             self::Unauthenticated => 401,
-            self::Forbidden => 403,
+            self::Forbidden, self::InsufficientScope => 403,
             self::NotFound => 404,
             self::MethodNotAllowed => 405,
             self::Conflict, self::IdempotencyInProgress => 409,
@@ -82,6 +83,7 @@ enum ApiErrorCode: string implements ErrorCode
             self::InvalidIdempotencyKey => 'Invalid idempotency key',
             self::IdempotencyKeyMismatch => 'Idempotency key reused',
             self::IdempotencyInProgress => 'Request in progress',
+            self::InsufficientScope => 'Insufficient scope',
             self::ValidationFailed => 'Validation failed',
             self::RateLimited => 'Too many requests',
             self::HttpError => 'HTTP error',

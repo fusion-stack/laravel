@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FusionStack\Laravel\Http\Middleware;
 
 use Closure;
+use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ApiException;
 use FusionStack\Laravel\Idempotency\IdempotencyStore;
@@ -88,6 +89,12 @@ final readonly class Idempotency
      */
     private function scope(Request $request): string
     {
+        $client = ApiClient::current($request);
+
+        if ($client !== null) {
+            return 'client:'.$client->idempotencyScope;
+        }
+
         $user = $request->user();
 
         if (! $user instanceof Authenticatable) {

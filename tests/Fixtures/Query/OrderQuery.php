@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FusionStack\Laravel\Tests\Fixtures\Query;
 
+use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Query\ApiQuery;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -25,7 +26,7 @@ class OrderQuery extends ApiQuery
     protected array $sorts = ['total', 'reference'];
 
     // Every caller is scoped away from hidden orders.
-    protected function scope(Builder $query): void
+    protected function scope(Builder $query, ?ApiClient $client): void
     {
         $query->where('status', '!=', 'hidden');
     }
