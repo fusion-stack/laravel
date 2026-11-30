@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace FusionStack\Laravel;
 
 use FusionStack\Laravel\Auth\ApiKey;
+use FusionStack\Laravel\Caching\CacheDriver;
+use FusionStack\Laravel\Caching\ResponseCacheDriver;
 use FusionStack\Laravel\Console\CreateApiKeyCommand;
 use FusionStack\Laravel\Console\ListVersionsCommand;
 use FusionStack\Laravel\Console\MakeVersionChangeCommand;
@@ -22,6 +24,7 @@ use FusionStack\Laravel\Http\Middleware\RateLimit;
 use FusionStack\Laravel\Http\Middleware\RequestId;
 use FusionStack\Laravel\Http\Middleware\ResolveClient;
 use FusionStack\Laravel\Http\Middleware\ResolveVersion;
+use FusionStack\Laravel\Http\Middleware\ResponseCache;
 use FusionStack\Laravel\Http\Middleware\SetCacheControl;
 use FusionStack\Laravel\Http\Middleware\TransformRequest;
 use FusionStack\Laravel\Http\Middleware\TransformResponse;
@@ -63,6 +66,7 @@ final class ApiServiceProvider extends ServiceProvider
         TransformRequest::class,
         TransformResponse::class,
         HttpCache::class,
+        ResponseCache::class,
         DispatchLegacyController::class,
     ];
 
@@ -82,6 +86,13 @@ final class ApiServiceProvider extends ServiceProvider
             $store = $app->make('config')->get('api.idempotency.store');
 
             return new CacheStore($app->make('cache')->store($store));
+        });
+
+        $this->app->bind(ResponseCacheDriver::class, function (Application $app): ResponseCacheDriver {
+            /** @var ?string $store */
+            $store = $app->make('config')->get('api.response_cache.store');
+
+            return new CacheDriver($app->make('cache')->store($store));
         });
 
         $this->app->bind(VersionResolver::class, function (Application $app): VersionResolver {
@@ -132,6 +143,9 @@ final class ApiServiceProvider extends ServiceProvider
                 $previous = $middleware;
             }
 
+            // After bindings and route authorisation (can:), which Laravel lists, so a cached
+            // response is never served to a caller those would turn away.
+            $kernel->appendToMiddlewarePriority(ResponseCache::class);
             $kernel->appendToMiddlewarePriority(DispatchLegacyController::class);
         }
 

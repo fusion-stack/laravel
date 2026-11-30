@@ -210,6 +210,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Response cache
+    |--------------------------------------------------------------------------
+    |
+    | Successful GET responses of actions marked #[CacheResponse] are kept in
+    | `store` (null for the default cache store) in the latest version's
+    | shape, so one entry serves every pinned version. Nothing is cached
+    | until an action opts in; `enabled` switches every one off at once.
+    | Models using FlushesResponseCache flush their tags when saved or
+    | deleted. Tags work on every cache store.
+    |
+    */
+
+    'response_cache' => [
+        'enabled' => true,
+        'store' => null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Errors
     |--------------------------------------------------------------------------
     |
