@@ -32,6 +32,46 @@ final class RuleSchema
     }
 
     /**
+     * An example value that passes the rules, as far as their schema tells.
+     */
+    public static function example(mixed $rules): mixed
+    {
+        $schema = self::apply([], self::rules($rules));
+        $type = is_array($schema['type'] ?? null) ? $schema['type'][0] : ($schema['type'] ?? null);
+        $enum = array_values(array_filter(is_array($schema['enum'] ?? null) ? $schema['enum'] : [], fn (mixed $value): bool => $value !== null));
+
+        if ($enum !== []) {
+            return $type === 'integer' && is_numeric($enum[0]) ? (int) $enum[0] : $enum[0];
+        }
+
+        return match ($schema['format'] ?? $type) {
+            'email' => 'user@example.com',
+            'uri' => 'https://example.com',
+            'uuid' => '0190e2b4-7c3a-7d5e-9f21-3b8c4d5e6f70',
+            'date-time' => '2026-01-01T12:00:00Z',
+            'integer', 'number' => is_int($schema['minimum'] ?? null) ? max(1, $schema['minimum']) : 1,
+            'boolean' => true,
+            'array' => [],
+            'object' => new \stdClass,
+            'string' => self::sized('example', $schema),
+            default => '1',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     */
+    private static function sized(string $value, array $schema): string
+    {
+        $min = is_int($schema['minLength'] ?? null) ? $schema['minLength'] : 0;
+        $max = is_int($schema['maxLength'] ?? null) ? $schema['maxLength'] : null;
+
+        $value = str_pad($value, $min, 'x');
+
+        return $max === null ? $value : substr($value, 0, $max);
+    }
+
+    /**
      * Encode fields without a known type as `{}` (any value) rather than an empty JSON array.
      *
      * @param  array<array-key, mixed>  $schema

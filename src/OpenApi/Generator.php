@@ -6,6 +6,7 @@ namespace FusionStack\Laravel\OpenApi;
 
 use BackedEnum;
 use Closure;
+use Faker\Generator as FakerGenerator;
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Errors\ExceptionRenderer;
@@ -20,6 +21,7 @@ use FusionStack\Laravel\Versioning\VersionResolver;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Attributes\UseResource;
+use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -32,6 +34,7 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use ReflectionClass;
 use ReflectionFunction;
@@ -51,6 +54,10 @@ use Throwable;
 final class Generator
 {
     private const string JSON_API = ExceptionRenderer::CONTENT_TYPE;
+
+    private const int EXAMPLE_SEED = 20260101;
+
+    private const string EXAMPLE_TIME = '2026-01-01T12:00:00Z';
 
     private ?ApiVersion $version = null;
 
@@ -174,7 +181,8 @@ final class Generator
         }
 
         [$resource, $collection] = $this->responseResource($action, $endpoint, $query);
-        $model = $query['model'] ?? null;
+        $model = $query['model'] ?? ($resource === null ? null : $this->modelFor($resource));
+        $example = $this->exampleModel($model);
         $status = $endpoint->status ?? ($method === 'POST' && $resource !== null && ! $collection && $route->parameterNames() === [] ? 201 : 200);
         $scopes = array_map(fn (RequiresScope $scope): string => $scope->scope, $this->attributes($route, $request, RequiresScope::class));
 
@@ -184,7 +192,7 @@ final class Generator
             ...$this->headerParameters($method),
         ];
 
-        $responses = [(string) $status => $this->successResponse($status, $resource, $model, $collection)];
+        $responses = [(string) $status => $this->successResponse($status, $resource, $model, $collection, $example, $request)];
 
         foreach ($this->errorStatuses($method, $route, $query !== null, $rules !== [], $scopes !== []) as $error) {
             $responses[(string) $error] = ['$ref' => '#/components/responses/Error'];
@@ -196,7 +204,7 @@ final class Generator
             'description' => $endpoint?->description,
             'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
             'parameters' => $parameters === [] ? null : $parameters,
-            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request),
+            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example),
             'responses' => $responses,
             'security' => $this->config->get('api.auth.enabled')
                 ? ($scopes === [] ? [new \stdClass, ['bearer' => []]] : [['bearer' => array_values(array_unique($scopes))]])
@@ -230,7 +238,7 @@ final class Generator
      * @param  ?class-string<JsonApiResource>  $resource
      * @return array<string, mixed>
      */
-    private function successResponse(int $status, ?string $resource, mixed $model, bool $collection): array
+    private function successResponse(int $status, ?string $resource, mixed $model, bool $collection, ?Model $example, Request $request): array
     {
         if ($status === 204) {
             return ['description' => 'No content.'];
@@ -259,7 +267,19 @@ final class Generator
             ]]]];
         }
 
-        return ['description' => $collection ? 'A page of resources.' : 'The resource.', 'content' => [self::JSON_API => ['schema' => $document]]];
+        $media = ['schema' => $document];
+
+        if ($example !== null) {
+            try {
+                $response = $collection ? $resource::collection([$example])->response($request) : (new $resource($example))->response($request);
+                $data = $response->getData(true);
+                $media['example'] = is_array($data) ? $this->downgrade($data, $request) : null;
+            } catch (Throwable) {
+                // A resource that needs more than the model, such as a loaded relation, has no example.
+            }
+        }
+
+        return ['description' => $collection ? 'A page of resources.' : 'The resource.', 'content' => [self::JSON_API => array_filter($media, fn (mixed $value): bool => $value !== null)]];
     }
 
     /**
@@ -676,7 +696,7 @@ final class Generator
      * @param  array<string, mixed>  $rules
      * @return array<string, mixed>
      */
-    private function requestBody(array $rules, Request $request): array
+    private function requestBody(array $rules, Request $request, ?Model $example): array
     {
         $jsonApi = array_any(array_keys($rules), fn (string $field): bool => str_starts_with($field, 'data.'));
         $type = '';
@@ -704,7 +724,42 @@ final class Generator
                 : $fieldRules;
         }
 
-        return ['required' => true, 'content' => [($jsonApi ? self::JSON_API : 'application/json') => ['schema' => RuleSchema::from($renamed)]]];
+        return ['required' => true, 'content' => [($jsonApi ? self::JSON_API : 'application/json') => [
+            'schema' => RuleSchema::from($renamed),
+            'example' => $this->downgrade($this->bodyExample($rules, $jsonApi, $example), $request),
+        ]]];
+    }
+
+    /**
+     * A request body in the latest version's names: attribute values from the example model when
+     * it has them, others from the rules.
+     *
+     * @param  array<string, mixed>  $rules
+     * @return array<array-key, mixed>
+     */
+    private function bodyExample(array $rules, bool $jsonApi, ?Model $example): array
+    {
+        $values = $example?->attributesToArray() ?? [];
+        $body = [];
+
+        foreach ($rules as $field => $fieldRules) {
+            $segments = explode('.', $field);
+            $isParent = array_any(array_keys($rules), fn (string $other): bool => str_starts_with($other, $field.'.'));
+
+            if (in_array('*', $segments, true) || $isParent) {
+                continue;
+            }
+
+            $attribute = $jsonApi ? (($segments[1] ?? null) === 'attributes' && count($segments) === 3 ? $segments[2] : null) : (count($segments) === 1 ? $segments[0] : null);
+            $value = $attribute !== null && array_key_exists($attribute, $values) && $values[$attribute] !== null
+                ? $values[$attribute]
+                : RuleSchema::example($fieldRules);
+
+            data_set($body, $field, $value);
+        }
+
+        /** @var array<array-key, mixed> $body */
+        return $body;
     }
 
     /**
@@ -722,6 +777,89 @@ final class Generator
         }
 
         return is_array($rules) ? array_filter($rules, fn (mixed $value, int|string $key): bool => is_string($key), ARRAY_FILTER_USE_BOTH) : [];
+    }
+
+    /**
+     * Pass a latest-version document or body through the version's changes, as a response would.
+     *
+     * @param  array<array-key, mixed>  $document
+     * @return array<array-key, mixed>
+     */
+    private function downgrade(array $document, Request $request): array
+    {
+        if ($this->version === null) {
+            return $document;
+        }
+
+        return $this->container->make(Transformer::class)->transformResponse($document, new ResponseContext($request, $this->version, 200));
+    }
+
+    /**
+     * An unsaved model from the model's factory, without creating parent models. Faker and
+     * Str::random are seeded while it is made, so the same document is generated every time.
+     */
+    private function exampleModel(mixed $model): ?Model
+    {
+        if (! is_string($model) || ! is_subclass_of($model, Model::class) || ! method_exists($model, 'factory')) {
+            return null;
+        }
+
+        $faker = class_exists(FakerGenerator::class) ? $this->container->make(FakerGenerator::class, ['locale' => $this->config->get('app.faker_locale', 'en_US')]) : null;
+        $faker?->seed(self::EXAMPLE_SEED);
+
+        if ($faker !== null) {
+            Str::createRandomStringsUsing(fn (int $length): string => $faker->regexify("[A-Za-z0-9]{{$length}}"));
+        }
+
+        try {
+            /** @var callable(): mixed $make */
+            $make = [$model, 'factory'];
+            $factory = $make();
+            $instance = $factory instanceof Factory ? $factory->withoutParents()->make() : null;
+        } catch (Throwable) {
+            $instance = null;
+        } finally {
+            $faker?->seed();
+            Str::createRandomStringsNormally();
+        }
+
+        if (! $instance instanceof Model) {
+            return null;
+        }
+
+        if ($instance->getKey() === null && $instance->getIncrementing()) {
+            $instance->setAttribute($instance->getKeyName(), 1);
+        }
+
+        if ($instance->usesTimestamps()) {
+            foreach ([$instance->getCreatedAtColumn(), $instance->getUpdatedAtColumn()] as $column) {
+                if ($column !== null && $instance->getAttribute($column) === null) {
+                    $instance->setAttribute($column, Date::parse(self::EXAMPLE_TIME));
+                }
+            }
+        }
+
+        return $instance;
+    }
+
+    /**
+     * The model a resource presents: the morph map's model for its type, or the model Laravel's
+     * naming convention pairs with it (App\\Http\\Resources\\OrderResource for App\\Models\\Order).
+     *
+     * @param  class-string<JsonApiResource>  $resource
+     * @return ?class-string<Model>
+     */
+    private function modelFor(string $resource): ?string
+    {
+        $morphed = Relation::getMorphedModel($this->resourceType($resource, null));
+
+        if (is_string($morphed) && is_subclass_of($morphed, Model::class)) {
+            return $morphed;
+        }
+
+        $guess = Str::replaceLast('Resource', '', str_replace('\\Http\\Resources\\', '\\Models\\', $resource));
+
+        return class_exists($guess) && is_subclass_of($guess, Model::class) && $this->resourceFor($guess) === $resource ? $guess : null;
     }
 
     /**

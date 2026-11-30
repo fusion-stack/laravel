@@ -7,6 +7,8 @@ use FusionStack\Laravel\Errors\ApiErrorCode;
 use FusionStack\Laravel\Http\ApiRequest;
 use FusionStack\Laravel\OpenApi\Endpoint;
 use FusionStack\Laravel\OpenApi\Generator;
+use FusionStack\Laravel\OpenApi\RuleSchema;
+use FusionStack\Laravel\Tests\Fixtures\Query\Customer;
 use FusionStack\Laravel\Tests\Fixtures\Query\Order;
 use FusionStack\Laravel\Tests\Fixtures\Query\OrderQuery;
 use FusionStack\Laravel\Tests\Fixtures\Query\OrderResource;
@@ -14,6 +16,7 @@ use FusionStack\Laravel\Tests\Fixtures\Query\RenameClientsToCustomers;
 use FusionStack\Laravel\Tests\Fixtures\Query\RenameOrderAmountToTotal;
 use FusionStack\Laravel\Versioning\ApiVersion;
 use FusionStack\Laravel\Versioning\VersionChange;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Route;
@@ -33,6 +36,8 @@ final class OpenApiStoreOrderRequest extends ApiRequest
             'data.attributes.total' => ['required', 'integer', 'min:0'],
             'data.attributes.status' => ['nullable', 'string', 'max:20'],
             'data.relationships.customer.data.id' => ['required', 'exists:customers,id'],
+            // A parent rule after its children: the example keeps them rather than an empty list.
+            'data' => ['required', 'array'],
         ];
     }
 }
@@ -132,6 +137,10 @@ beforeEach(function (): void {
         Route::get('internal', [OpenApiOrderController::class, 'internal']);
     });
     Route::get('outside', fn () => []);
+});
+
+afterEach(function (): void {
+    Relation::morphMap([], false);
 });
 
 function openApi(?string $version): array
@@ -259,4 +268,51 @@ it('documents the legacy action that serves a frozen route', function (): void {
         ->and($old['summary'])->toBe('Cancel an order, without scopes')
         ->and($old['security'])->toBe([[], ['bearer' => []]])
         ->and($old['responses'][200]['content'])->toBe(['application/json' => ['schema' => ['type' => 'object']]]);
+});
+
+it('shows examples made with the model factory, in each version\'s shapes', function (): void {
+    // The morph map tells the generator which model POST /orders creates, as it has no ApiQuery.
+    Relation::morphMap(['orders' => Order::class]);
+
+    $latest = openApi('2026-06-01')['paths'];
+    $old = openApi('2026-01-01')['paths'];
+    $response = fn (array $paths, string $path): array => $paths[$path]['get']['responses'][200]['content']['application/vnd.api+json']['example'];
+    $body = fn (array $paths): array => $paths['/orders']['post']['requestBody']['content']['application/vnd.api+json']['example'];
+
+    $order = $response($latest, '/orders/{id}')['data'];
+
+    expect($order)->toMatchArray(['id' => '1', 'type' => 'orders'])
+        ->and(array_keys($order['attributes']))->toBe(['reference', 'status', 'total'])
+        ->and($order['attributes']['total'])->toBeInt()->toBeGreaterThanOrEqual(100)
+        // Collections show one resource in a list.
+        ->and($response($latest, '/orders')['data'])->toBe([$order])
+        // Older versions see their own names, for the same values.
+        ->and($response($old, '/orders/{id}')['data']['attributes'])->toBe([
+            'reference' => $order['attributes']['reference'],
+            'status' => $order['attributes']['status'],
+            'amount' => $order['attributes']['total'],
+        ])
+        // Request bodies take the factory's values, and the rules' for fields it has no value for.
+        ->and($body($latest))->toBe(['data' => [
+            'type' => 'orders',
+            'attributes' => ['total' => $order['attributes']['total'], 'status' => $order['attributes']['status']],
+            'relationships' => ['customer' => ['data' => ['id' => '1']]],
+        ]])
+        ->and($body($old))->toEqual(['data' => [
+            'type' => 'orders',
+            'attributes' => ['status' => $order['attributes']['status'], 'amount' => $order['attributes']['total']],
+            'relationships' => ['buyer' => ['data' => ['id' => '1']]],
+        ]])
+        // The same document every time, without saving anything.
+        ->and(openApi('2026-06-01'))->toBe(openApi('2026-06-01'))
+        ->and(Order::query()->count() + Customer::query()->count())->toBe(0);
+});
+
+it('makes rule examples that pass the rules', function (): void {
+    expect(RuleSchema::example(['required', 'in:paid,pending']))->toBe('paid')
+        ->and(RuleSchema::example('required|integer|min:5'))->toBe(5)
+        ->and(RuleSchema::example('string|size:3'))->toBe('exa')
+        ->and(RuleSchema::example('string|min:10'))->toBe('examplexxx')
+        ->and(RuleSchema::example(['email']))->toBe('user@example.com')
+        ->and(RuleSchema::example(['nullable', 'boolean']))->toBeTrue();
 });
