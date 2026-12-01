@@ -1,0 +1,138 @@
+{
+    "$comment": "Fusion Stack error codes, shared by every server package. Edit here, then run npm run spec:sync. status is the HTTP status the code is sent with; fallbacks name the code for an HTTP error that has no more specific one: by exact status, then server for any other 5xx, then default.",
+    "codes": [
+        {
+            "code": "bad_request",
+            "status": 400,
+            "title": "Bad Request"
+        },
+        {
+            "code": "unauthenticated",
+            "status": 401,
+            "title": "Unauthorized"
+        },
+        {
+            "code": "forbidden",
+            "status": 403,
+            "title": "Forbidden"
+        },
+        {
+            "code": "insufficient_scope",
+            "status": 403,
+            "title": "Insufficient scope"
+        },
+        {
+            "code": "not_found",
+            "status": 404,
+            "title": "Not Found"
+        },
+        {
+            "code": "method_not_allowed",
+            "status": 405,
+            "title": "Method Not Allowed"
+        },
+        {
+            "code": "conflict",
+            "status": 409,
+            "title": "Conflict"
+        },
+        {
+            "code": "validation_failed",
+            "status": 422,
+            "title": "Validation failed"
+        },
+        {
+            "code": "rate_limited",
+            "status": 429,
+            "title": "Too many requests"
+        },
+        {
+            "code": "invalid_api_version",
+            "status": 400,
+            "title": "Invalid API version"
+        },
+        {
+            "code": "api_version_retired",
+            "status": 410,
+            "title": "API version retired"
+        },
+        {
+            "code": "api_version_brownout",
+            "status": 410,
+            "title": "API version temporarily unavailable"
+        },
+        {
+            "code": "endpoint_unavailable_for_version",
+            "status": 410,
+            "title": "Endpoint unavailable for this API version"
+        },
+        {
+            "code": "invalid_include",
+            "status": 400,
+            "title": "Invalid include"
+        },
+        {
+            "code": "invalid_fieldset",
+            "status": 400,
+            "title": "Invalid sparse fieldset"
+        },
+        {
+            "code": "invalid_filter",
+            "status": 400,
+            "title": "Invalid filter"
+        },
+        {
+            "code": "invalid_sort",
+            "status": 400,
+            "title": "Invalid sort"
+        },
+        {
+            "code": "invalid_page",
+            "status": 400,
+            "title": "Invalid page parameter"
+        },
+        {
+            "code": "invalid_idempotency_key",
+            "status": 400,
+            "title": "Invalid idempotency key"
+        },
+        {
+            "code": "idempotency_key_mismatch",
+            "status": 422,
+            "title": "Idempotency key reused"
+        },
+        {
+            "code": "idempotency_in_progress",
+            "status": 409,
+            "title": "Request in progress"
+        },
+        {
+            "code": "http_error",
+            "status": 400,
+            "title": "HTTP error"
+        },
+        {
+            "code": "server_error",
+            "status": 500,
+            "title": "Internal Server Error"
+        },
+        {
+            "code": "service_unavailable",
+            "status": 503,
+            "title": "Service Unavailable"
+        }
+    ],
+    "fallbacks": {
+        "400": "bad_request",
+        "401": "unauthenticated",
+        "403": "forbidden",
+        "404": "not_found",
+        "405": "method_not_allowed",
+        "409": "conflict",
+        "422": "validation_failed",
+        "429": "rate_limited",
+        "503": "service_unavailable",
+        "server": "server_error",
+        "default": "http_error"
+    }
+}
