@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Tests\Fixtures\RenameBasketQtyToQuantity;
 use FusionStack\Laravel\Tests\Fixtures\RenameFullNameToDisplayName;
 use FusionStack\Laravel\Tests\Fixtures\RenameNameToFullName;

@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Docs\DocsController;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;

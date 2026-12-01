@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Versioning\ApiVersion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;

@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace FusionStack\Laravel\Http;
 
 use FusionStack\Laravel\Auth\ApiClient;

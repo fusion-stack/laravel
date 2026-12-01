@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Auth\ApiKey;
 use FusionStack\Laravel\Http\RateLimitExceeded;
 use Illuminate\Support\Facades\Auth;

@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Errors\ApiException;
 use FusionStack\Laravel\Errors\ErrorCode;
 use Illuminate\Auth\Access\AuthorizationException;

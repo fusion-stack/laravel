@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Versioning\VersionChange;
 use Illuminate\Support\Facades\Route;
 

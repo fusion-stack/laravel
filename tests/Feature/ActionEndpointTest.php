@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Http\ApiRequest;
 use FusionStack\Laravel\Http\ApiResponse;
 use FusionStack\Laravel\Tests\Fixtures\RenameBasketQtyToQuantity;

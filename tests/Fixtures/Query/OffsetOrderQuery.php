@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace FusionStack\Laravel\Tests\Fixtures\Query;
 
 final class OffsetOrderQuery extends OrderQuery

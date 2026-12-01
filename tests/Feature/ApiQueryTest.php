@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Tests\Fixtures\Query\Customer;
 use FusionStack\Laravel\Tests\Fixtures\Query\OffsetOrderQuery;
 use FusionStack\Laravel\Tests\Fixtures\Query\Order;

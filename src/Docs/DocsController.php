@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace FusionStack\Laravel\Docs;
 
 use FusionStack\Laravel\OpenApi\Changelog;

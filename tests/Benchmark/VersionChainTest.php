@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Tests\Fixtures\RenameChainStep;
 use Illuminate\Support\Facades\Route;
 

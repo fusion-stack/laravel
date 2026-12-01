@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace FusionStack\Laravel\Webhooks;
 
 use Illuminate\Contracts\Bus\Dispatcher as Bus;

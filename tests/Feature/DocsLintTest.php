@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Auth\RequiresScope;
 use FusionStack\Laravel\Errors\ErrorCode;
 use FusionStack\Laravel\Http\ApiRequest;

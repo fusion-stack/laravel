@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 use FusionStack\Laravel\Tests\Fixtures\RenameFullNameToDisplayName;
 use FusionStack\Laravel\Tests\Fixtures\RenameNameToFullName;
 use FusionStack\Laravel\Versioning\VersionChange;

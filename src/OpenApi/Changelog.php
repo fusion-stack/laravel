@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 namespace FusionStack\Laravel\OpenApi;
 
 use FusionStack\Laravel\Versioning\ApiVersion;

@@ -1,6 +1,5 @@
 <?php
 
-declare(strict_types=1);
 use FusionStack\Laravel\Auth\Resolvers\ApiKeyResolver;
 use FusionStack\Laravel\Auth\Resolvers\AttributeResolver;
 use FusionStack\Laravel\Auth\Resolvers\SanctumResolver;
