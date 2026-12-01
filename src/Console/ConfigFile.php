@@ -56,10 +56,11 @@ final class ConfigFile
      */
     public function addChange(string $version, string $class): void
     {
+        // First, as it moves everything after the imports.
+        $reference = $this->import($class);
         [$start, $end] = $this->arrayBounds('/[\'"]changes[\'"]\s*=>\s*\[/', 0);
         $date = substr($version, 0, 10);
         $block = substr($this->contents, $start, $end - $start);
-        $reference = '\\'.ltrim($class, '\\').'::class';
 
         // Entries start a line, which skips commented-out examples.
         if (preg_match('/^[ \t]*[\'"]'.preg_quote($date, '/').'(\.[a-z0-9-]+)?[\'"]\s*=>\s*\[/m', $block, $match, PREG_OFFSET_CAPTURE) === 1) {
@@ -80,6 +81,53 @@ final class ConfigFile
         $line = "\n{$indent}    ".var_export($version, true)." => [{$reference}],";
 
         $this->contents = substr_replace($this->contents, $line, $start, 0);
+    }
+
+    /**
+     * Import a class at the top of the file, as Pint's Laravel preset wants, and return how to
+     * refer to it. It stays fully qualified when another class is imported under its name.
+     */
+    private function import(string $class): string
+    {
+        $class = ltrim($class, '\\');
+        $short = substr((string) strrchr('\\'.$class, '\\'), 1);
+
+        if (preg_match('/^use\s+'.preg_quote($class, '/').'\s*;/m', $this->contents) === 1) {
+            return $short.'::class';
+        }
+
+        if (preg_match('/^use\s+[^;]*(\\\\|\s+as\s+|\s)'.preg_quote($short, '/').'\s*;/mi', $this->contents) === 1) {
+            return '\\'.$class.'::class';
+        }
+
+        preg_match_all('/^use\s+([^;(]+);\n/m', $this->contents, $uses, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+
+        if ($uses === []) {
+            // After declare(strict_types=1), or after <?php when there is none.
+            if (preg_match('/^(declare\s*\(strict_types\s*=\s*1\)\s*;|<\?php)[ \t]*\n/m', $this->contents, $match, PREG_OFFSET_CAPTURE) !== 1) {
+                return '\\'.$class.'::class';
+            }
+
+            $this->contents = substr_replace($this->contents, "\nuse {$class};\n", $match[0][1] + strlen($match[0][0]), 0);
+
+            return $short.'::class';
+        }
+
+        // In alphabetical order, before the first import that sorts after it.
+        $offset = null;
+
+        foreach ($uses as $use) {
+            if (strcasecmp(trim($use[1][0]), $class) > 0) {
+                $offset = $use[0][1];
+
+                break;
+            }
+        }
+
+        $last = $uses[count($uses) - 1][0];
+        $this->contents = substr_replace($this->contents, "use {$class};\n", $offset ?? $last[1] + strlen($last[0]), 0);
+
+        return $short.'::class';
     }
 
     /**

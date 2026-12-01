@@ -159,7 +159,12 @@ it('works on the published config file', function (): void {
         'latest' => '2026-11-30',
         'default' => null,
         'changes' => ['2027-01-15.atlas' => ["App\\Api\\Versions\\{$class}"]],
-    ])->and(file_get_contents($this->configFile))->toContain("// '2027-01-15.atlas' => [RenameCustomerNameToFullName::class],");
+    ])->and(file_get_contents($this->configFile))->toContain(
+        "// '2027-01-15.atlas' => [RenameCustomerNameToFullName::class],",
+        // Imported, in order, as Pint's Laravel preset wants, rather than fully qualified.
+        "use App\\Api\\Versions\\{$class};\nuse FusionStack\\Laravel\\Auth\\Resolvers\\ApiKeyResolver;",
+        "'2027-01-15.atlas' => [{$class}::class],",
+    );
 });
 
 it('lists versions with their status and changes', function (): void {
