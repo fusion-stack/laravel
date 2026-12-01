@@ -200,4 +200,5 @@ it('leaves field names out of validation messages', function (array $rules, arra
     'rule without "field"' => [['email' => 'email'], ['email' => 'nope'], [], 'This field must be a valid email address.'],
     'rule with a parameter' => [['name' => 'min:3'], ['name' => 'ab'], [], 'This field must be at least 3 characters.'],
     'custom attribute name' => [['email' => 'required'], [], ['email' => 'email address'], 'This field is required.'],
+    '"the selected" rule, nested field' => [['data.attributes.status' => 'in:active,archived'], ['data' => ['attributes' => ['status' => 'done']]], [], 'This field is invalid.'],
 ]);

@@ -93,10 +93,11 @@ final readonly class ExceptionRenderer
     {
         $name = preg_quote($name, '/');
 
-        // Laravel's messages name the field as "The :attribute", so only that form is replaced:
-        // the same word elsewhere, as in "a valid email address", is not the field's name.
+        // Laravel's messages name the field as "The :attribute", or "The selected :attribute" for
+        // rules such as in and exists, so only those forms are replaced: the same word elsewhere,
+        // as in "a valid email address", is not the field's name.
         return preg_replace_callback(
-            '/\b(the) '.$name.'(?: field)?(?!\w)/i',
+            '/\b(the)(?: selected)? '.$name.'(?: field)?(?!\w)/i',
             fn (array $match): string => ($match[1][0] === 'T' ? 'This' : 'this').' field',
             $message,
         ) ?? $message;
