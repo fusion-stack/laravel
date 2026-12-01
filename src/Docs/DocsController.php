@@ -81,10 +81,15 @@ final readonly class DocsController
 
         return $this->page("Changelog · {$this->title()}", <<<HTML
             <style>
-              body { font: 16px/1.6 system-ui, sans-serif; color: #1f2328; max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; }
-              h2 { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #d0d7de; }
-              code { font: 0.875em ui-monospace, monospace; background: #f6f8fa; padding: 0.1em 0.35em; border-radius: 4px; }
-              nav a { color: #0969da; }
+              :root { color-scheme: light dark; --fg: #1c1326; --muted: #5f5468; --line: #efe4db; --code: #fbf6f2; --link: #c2410c; --bg: #ffffff; }
+              @media (prefers-color-scheme: dark) { :root { --fg: #f6eefb; --muted: #b3a6c0; --line: #2a2035; --code: #1d1528; --link: #ff8a5c; --bg: #140e1c; } }
+              html { background: var(--bg); }
+              body { font: 16px/1.65 system-ui, sans-serif; color: var(--fg); max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; }
+              h1 { letter-spacing: -0.02em; }
+              h2 { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); letter-spacing: -0.01em; }
+              li { color: var(--muted); }
+              code { font: 0.875em ui-monospace, monospace; color: var(--fg); background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
+              a { color: var(--link); text-underline-offset: 3px; }
             </style>
             <nav><a href="{$back}">← API reference</a></nav>
             {$html}
@@ -98,7 +103,15 @@ final readonly class DocsController
     {
         /** @var array<string, mixed> $options */
         $options = $this->config->get('api.docs.scalar.config', []);
-        $configuration = json_encode([...$options, 'sources' => $documents, 'metaData' => ['title' => $this->title()]], self::JSON_IN_HTML);
+        // The page is the application's own, so Scalar's toolbar and AI assistant, which
+        // promote Scalar's services, are off unless the application turns them on.
+        $defaults = ['showDeveloperTools' => 'never', 'agent' => ['disabled' => true]];
+
+        if (! array_key_exists('theme', $options) && ! array_key_exists('customCss', $options)) {
+            $defaults += ['theme' => 'none', 'customCss' => (string) file_get_contents(dirname(__DIR__, 2).'/resources/docs/scalar.css')];
+        }
+
+        $configuration = json_encode([...$defaults, ...$options, 'sources' => $documents, 'metaData' => ['title' => $this->title()]], self::JSON_IN_HTML);
         $script = e($this->config->string('api.docs.scalar.url'));
 
         return $this->page($this->title(), <<<HTML
@@ -135,7 +148,8 @@ final readonly class DocsController
         return $this->page($this->title(), <<<HTML
             <style>
               body { margin: 0; }
-              header { display: flex; gap: 1.25rem; align-items: center; padding: 0.6rem 1.25rem; border-bottom: 1px solid #d0d7de; font: 14px system-ui, sans-serif; }
+              header { display: flex; gap: 1.25rem; align-items: center; padding: 0.6rem 1.25rem; border-bottom: 1px solid #efe4db; font: 14px system-ui, sans-serif; color: #1c1326; }
+              header a { color: #c2410c; }
               header strong { margin-right: auto; }
             </style>
             <header><strong>{$this->escapedTitle()}</strong>{$switcher}</header>

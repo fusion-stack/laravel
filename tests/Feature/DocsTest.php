@@ -48,6 +48,8 @@ it('offers the released versions that are not retired, the latest first and by d
     $response = $this->get('/docs')->assertOk()->assertHeader('Content-Type', 'text/html; charset=utf-8');
 
     expect(scalarConfiguration($response))->toBe([
+        'showDeveloperTools' => 'never',
+        'agent' => ['disabled' => true],
         'theme' => 'moon',
         'sources' => [
             ['title' => '2026-06-01.atlas (latest)', 'slug' => '2026-06-01-atlas', 'url' => url('/docs/openapi.json?version=2026-06-01.atlas'), 'default' => true],
@@ -57,6 +59,19 @@ it('offers the released versions that are not retired, the latest first and by d
         'metaData' => ['title' => 'Shop API'],
     ])
         ->and($response->getContent())->toContain('<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>');
+});
+
+it('themes the reference and hides Scalar\'s own tools, unless the application sets them', function (): void {
+    $default = scalarConfiguration($this->get('/docs')->assertOk());
+
+    expect($default)->toMatchArray(['showDeveloperTools' => 'never', 'agent' => ['disabled' => true], 'theme' => 'none'])
+        ->and($default['customCss'])->toContain('--scalar-color-accent');
+
+    config(['api.docs.scalar.config' => ['customCss' => 'body { color: red }', 'showDeveloperTools' => 'always']]);
+    $own = scalarConfiguration($this->get('/docs')->assertOk());
+
+    expect($own)->toMatchArray(['showDeveloperTools' => 'always', 'customCss' => 'body { color: red }'])
+        ->and($own)->not->toHaveKey('theme');
 });
 
 it('serves the OpenAPI document of each offered version, linking the changelog', function (): void {

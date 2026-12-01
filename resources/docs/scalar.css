@@ -1,0 +1,52 @@
+/*
+ * The API reference's default theme, in Fusion Stack's palette: orange accents on white, or on a
+ * deep plum in dark mode. Applied only when api.docs.scalar.config sets no theme or customCss.
+ */
+.light-mode {
+  color-scheme: light;
+  --scalar-color-1: #1c1326;
+  --scalar-color-2: #5f5468;
+  --scalar-color-3: #8d7f99;
+  --scalar-color-accent: #c2410c;
+  --scalar-background-1: #ffffff;
+  --scalar-background-2: #fbf6f2;
+  --scalar-background-3: #f3eae3;
+  --scalar-background-accent: rgba(244, 81, 30, 0.1);
+  --scalar-border-color: #efe4db;
+  --scalar-button-1: #d63d0b;
+  --scalar-button-1-color: #ffffff;
+  --scalar-button-1-hover: #c93a0b;
+  --scalar-color-orange: #c2410c;
+  --scalar-color-purple: #6d28d9;
+}
+.dark-mode {
+  color-scheme: dark;
+  --scalar-color-1: #f6eefb;
+  --scalar-color-2: #b3a6c0;
+  --scalar-color-3: #8d7f99;
+  --scalar-color-accent: #ff8a5c;
+  --scalar-background-1: #140e1c;
+  --scalar-background-2: #1d1528;
+  --scalar-background-3: #2a2035;
+  --scalar-background-accent: rgba(255, 106, 51, 0.16);
+  --scalar-border-color: #2a2035;
+  --scalar-button-1: #ff6a33;
+  --scalar-button-1-color: #1c1326;
+  --scalar-button-1-hover: #ff7a47;
+  --scalar-color-orange: #ff8a5c;
+  --scalar-color-purple: #c4b5fd;
+}
+.light-mode .t-doc__sidebar,
+.dark-mode .t-doc__sidebar {
+  --scalar-sidebar-background-1: var(--scalar-background-1);
+  --scalar-sidebar-item-hover-color: currentColor;
+  --scalar-sidebar-item-hover-background: var(--scalar-background-2);
+  --scalar-sidebar-item-active-background: var(--scalar-background-accent);
+  --scalar-sidebar-border-color: var(--scalar-border-color);
+  --scalar-sidebar-color-1: var(--scalar-color-1);
+  --scalar-sidebar-color-2: var(--scalar-color-2);
+  --scalar-sidebar-color-active: var(--scalar-color-accent);
+  --scalar-sidebar-search-background: var(--scalar-background-2);
+  --scalar-sidebar-search-border-color: var(--scalar-border-color);
+  --scalar-sidebar-search-color: var(--scalar-color-3);
+}

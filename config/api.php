@@ -258,7 +258,9 @@ return [
     | that are not retired, the latest first, and a changelog page. The route
     | is public; for a private API, add middleware such as ['web', 'auth'].
     | `scalar.config` is passed to Scalar.createApiReference, for options
-    | such as 'theme'.
+    | such as 'theme'. Without a 'theme' or 'customCss', the reference uses
+    | Fusion Stack's colours. Scalar's developer toolbar and AI assistant are
+    | off unless set here.
     |
     */
 
