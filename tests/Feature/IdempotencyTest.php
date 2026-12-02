@@ -148,6 +148,9 @@ it('does not store a response for someone who signed in after the key was looked
 
     // A replay would answer before the middleware that turns a guest away.
     $send(null)->assertUnauthorized()->assertHeaderMissing('Idempotent-Replayed');
+
+    // The guest's 401 is not stored either, or it would be replayed to a member who then signs in.
+    expect($send('ada')->assertOk()->json('run'))->toBe(4);
 });
 
 it('stores 4xx responses', function (): void {
@@ -155,11 +158,11 @@ it('stores 4xx responses', function (): void {
     recalculate([])->assertUnprocessable()->assertHeader('Idempotent-Replayed', 'true');
 });
 
-it('lets a 5xx or a 429 be retried', function (int $status): void {
+it('lets a 5xx, a 429 or a 401 be retried', function (int $status): void {
     $this->postJson("flaky/{$status}", [], ['Idempotency-Key' => 'key-1'])->assertStatus($status);
     $retry = $this->postJson("flaky/{$status}", [], ['Idempotency-Key' => 'key-1'])->assertOk();
     expect($retry->headers->has('Idempotent-Replayed'))->toBeFalse();
-})->with([503, 429]);
+})->with([503, 429, 401]);
 
 it('only applies to mutating requests with a key', function (): void {
     $this->getJson('baskets/7', ['Idempotency-Key' => 'key-1'])->assertOk();

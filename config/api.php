@@ -167,7 +167,8 @@ return [
     | the method and the path. Reusing a key for a different request (body,
     | query or pinned version) is a 422 `idempotency_key_mismatch`; a retry
     | while the first request runs is a 409 `idempotency_in_progress`. Only
-    | 2xx and 4xx responses are stored, so a 5xx can be retried.
+    | 2xx and 4xx responses are stored, so a 5xx can be retried. A 401 and a
+    | 429 are not stored either.
     |
     | `store` is a cache store that supports atomic locks; Redis is
     | recommended. Null uses the default cache store.

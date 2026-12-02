@@ -146,15 +146,16 @@ final readonly class Idempotency
     }
 
     /**
-     * Store 2xx and 4xx responses. A 5xx or a 429 says nothing final about the request, so it is
-     * not stored and the client can retry it.
+     * Store 2xx and 4xx responses. A 5xx, a 429 or a 401 says nothing final about the request, so
+     * it is not stored and the client can retry it: a 401 is about the caller's credentials, and
+     * a stored one would be replayed to them after they signed in.
      */
     private function remember(string $storeKey, string $fingerprint, Response $response): void
     {
         $status = $response->getStatusCode();
         $body = $response->getContent();
 
-        $storable = ($status >= 200 && $status < 300) || ($status >= 400 && $status < 500 && $status !== 429);
+        $storable = ($status >= 200 && $status < 300) || ($status >= 400 && $status < 500 && ! in_array($status, [401, 429], true));
 
         if (! $storable || $body === false) {
             return;
