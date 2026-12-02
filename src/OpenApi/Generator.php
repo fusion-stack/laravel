@@ -1150,12 +1150,7 @@ final class Generator
             return RouteAttributes::of($route, $attribute);
         }
 
-        $reflections = [
-            ...(new ReflectionMethod($legacy->controller, $legacy->method))->getAttributes($attribute),
-            ...(new ReflectionClass($legacy->controller))->getAttributes($attribute),
-        ];
-
-        return array_map(fn ($reflection): object => $reflection->newInstance(), $reflections);
+        return RouteAttributes::ofAction($legacy->controller, $legacy->method, $attribute);
     }
 
     private function operationId(Route $route, string $method, string $path): string

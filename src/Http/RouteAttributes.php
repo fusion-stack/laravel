@@ -29,9 +29,27 @@ final class RouteAttributes
             return [];
         }
 
-        $method = $route->getActionMethod();
+        return self::ofAction($controller, $route->getActionMethod(), $attribute);
+    }
+
+    /**
+     * The method's attributes first, then the class's, then those of each parent class, the
+     * nearest first. PHP does not inherit class attributes, so without the parents a
+     * #[RequiresScope] on a base controller would not apply to the controllers that extend it.
+     *
+     * @template T of object
+     *
+     * @param  class-string  $controller
+     * @param  class-string<T>  $attribute
+     * @return list<T>
+     */
+    public static function ofAction(string $controller, string $method, string $attribute): array
+    {
         $reflections = method_exists($controller, $method) ? (new ReflectionMethod($controller, $method))->getAttributes($attribute) : [];
-        array_push($reflections, ...(new ReflectionClass($controller))->getAttributes($attribute));
+
+        for ($class = new ReflectionClass($controller); $class !== false; $class = $class->getParentClass()) {
+            array_push($reflections, ...$class->getAttributes($attribute));
+        }
 
         return array_map(fn ($reflection): object => $reflection->newInstance(), $reflections);
     }

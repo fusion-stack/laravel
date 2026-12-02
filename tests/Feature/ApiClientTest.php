@@ -27,6 +27,19 @@ final class ScopedOrderController
     }
 }
 
+/** PHP does not inherit class attributes, so the package reads a base controller's itself. */
+#[RequiresScope('admin')]
+abstract class ScopedAdminController {}
+
+#[RequiresScope('reports:read')]
+final class ScopedAdminReportController extends ScopedAdminController
+{
+    public function index(): array
+    {
+        return ['ok' => true];
+    }
+}
+
 /** A Sanctum user without Sanctum installed: the resolver only reads currentAccessToken(). */
 final class FakeSanctumUser extends GenericUser
 {
@@ -67,6 +80,7 @@ beforeEach(function (): void {
         Route::get('orders', [ScopedOrderController::class, 'index']);
         Route::post('orders', [ScopedOrderController::class, 'store']);
         Route::get('reports', fn () => ['ok' => true])->middleware('scope:reports:read,reports:export');
+        Route::get('admin/reports', [ScopedAdminReportController::class, 'index']);
         Route::get('whoami', fn (Request $request) => [
             'client' => ApiClient::current($request)?->id,
             'user' => $request->user()?->getAuthIdentifier(),
@@ -119,6 +133,9 @@ it('checks scopes from attributes and middleware', function (string $method, str
     'everything' => ['GET', 'reports', ['*'], 200, null],
     'middleware needs both' => ['GET', 'reports', ['reports:read'], 403, 'insufficient_scope'],
     'middleware' => ['GET', 'reports', ['reports:read', 'reports:export'], 200, null],
+    'parent class needs both: own scope only' => ['GET', 'admin/reports', ['reports:read'], 403, 'insufficient_scope'],
+    'parent class needs both: parent scope only' => ['GET', 'admin/reports', ['admin'], 403, 'insufficient_scope'],
+    'class and parent class' => ['GET', 'admin/reports', ['admin', 'reports:read'], 200, null],
 ]);
 
 it('names the missing scope, and asks guests to authenticate', function (): void {
@@ -127,6 +144,7 @@ it('names the missing scope, and asks guests to authenticate', function (): void
     getAs('reports', $plain)->assertForbidden()->assertJsonPath('errors.0.meta.required_scope', 'reports:read');
     Auth::forgetGuards();
     $this->getJson('orders')->assertUnauthorized()->assertJsonPath('errors.0.code', 'unauthenticated');
+    $this->getJson('admin/reports')->assertUnauthorized()->assertJsonPath('errors.0.code', 'unauthenticated');
 });
 
 it('resolves the version from the header, then the client pin, then the default', function (?string $pin, array $headers, int $status, ?string $attribute): void {
