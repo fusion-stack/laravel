@@ -297,6 +297,11 @@ return [
     | After `disable_after` deliveries in a row fail, the endpoint is disabled
     | and WebhookEndpointDisabled is dispatched (null never disables).
     |
+    | Endpoint URLs often come from users, so a delivery is only sent to an
+    | address on the public internet, and redirects are not followed. Turn on
+    | `allow_private_addresses` to deliver to localhost and private networks,
+    | such as in development or to your own internal services.
+    |
     */
 
     'webhooks' => [
@@ -305,6 +310,7 @@ return [
         'timeout' => 10,
         'backoff' => [60, 300, 1800, 3600, 10800, 21600, 43200],
         'disable_after' => 5,
+        'allow_private_addresses' => false,
     ],
 
     /*

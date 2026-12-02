@@ -8,11 +8,16 @@ use FusionStack\Laravel\Tests\Fixtures\Query\RenameOrderAmountToTotal;
 use FusionStack\Laravel\Versioning\ResponseContext;
 use FusionStack\Laravel\Versioning\VersionChange;
 use FusionStack\Laravel\Webhooks\DeliverWebhook;
+use FusionStack\Laravel\Webhooks\PublicAddressHandler;
 use FusionStack\Laravel\Webhooks\Signer;
 use FusionStack\Laravel\Webhooks\WebhookDelivery;
 use FusionStack\Laravel\Webhooks\WebhookEndpoint;
 use FusionStack\Laravel\Webhooks\WebhookEndpointDisabled;
 use FusionStack\Laravel\Webhooks\WebhookEvent;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Promise\FulfilledPromise;
+use GuzzleHttp\Psr7\Request as PsrRequest;
+use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
@@ -186,6 +191,82 @@ it('records failed deliveries', function (): void {
         ->and($down->deliveries()->sole()->only(['status', 'attempts', 'response_status', 'error']))->toBe([
             'status' => 'failed', 'attempts' => 1, 'response_status' => null, 'error' => 'Could not resolve host: down.test',
         ]);
+});
+
+it('does not follow redirects', function (): void {
+    Http::swap(new HttpFactory);
+    Http::fake([
+        'https://moved.test/*' => Http::response('', 307, ['Location' => 'http://169.254.169.254/latest/meta-data']),
+        '*' => Http::response('', 200),
+    ]);
+    $endpoint = WebhookEndpoint::register('https://moved.test/hooks');
+
+    OrderShipped::dispatch($this->order);
+
+    expect(array_keys(sentWebhooks()))->toBe(['https://moved.test/hooks'])
+        ->and($endpoint->deliveries()->sole()->only(['status', 'response_status', 'error']))->toBe([
+            'status' => 'failed', 'response_status' => 307, 'error' => 'The endpoint responded with 307.',
+        ]);
+});
+
+it('does not send to hosts that are not on the public internet', function (string $url, string $host): void {
+    Http::swap(new HttpFactory); // No fake: the request goes as far as the package lets it.
+    $endpoint = WebhookEndpoint::register($url);
+
+    OrderShipped::dispatch($this->order);
+
+    expect($endpoint->deliveries()->sole()->only(['status', 'response_status', 'error']))->toBe([
+        'status' => 'failed', 'response_status' => null, 'error' => "The endpoint's host [{$host}] is not on the public internet, so the webhook was not sent.",
+    ]);
+})->with([
+    'loopback' => ['http://127.0.0.1:9/hooks', '127.0.0.1'],
+    'loopback as a number' => ['http://2130706433:9/hooks', '2130706433'],
+    'IPv6 loopback' => ['http://[::1]:9/hooks', '::1'],
+    'a name for loopback' => ['http://localhost:9/hooks', 'localhost'],
+    'cloud metadata' => ['http://169.254.169.254/latest/meta-data', '169.254.169.254'],
+    'private network' => ['https://10.0.0.5/hooks', '10.0.0.5'],
+]);
+
+it('sends to private addresses when they are allowed', function (): void {
+    config(['api.webhooks.allow_private_addresses' => true]);
+    Http::swap(new HttpFactory);
+    // Nothing listens on the discard port, so the error shows the connection was attempted.
+    $endpoint = WebhookEndpoint::register('http://127.0.0.1:9/hooks');
+
+    OrderShipped::dispatch($this->order);
+
+    expect($endpoint->deliveries()->sole()->error)->toBeString()->not->toContain('public internet');
+});
+
+it('connects only to the addresses it checked', function (): void {
+    $sent = [];
+    $send = function ($request, array $options) use (&$sent): FulfilledPromise {
+        $sent[] = $options['curl'][CURLOPT_RESOLVE] ?? null;
+
+        return new FulfilledPromise(new PsrResponse(204));
+    };
+    $handler = fn (array $addresses): PublicAddressHandler => new PublicAddressHandler($send, fn (string $host): array => $addresses);
+    $request = new PsrRequest('POST', 'https://hooks.example.com/orders');
+
+    $handler(['93.184.216.34', '2606:4700:4700::1111'])($request, [])->wait();
+    $handler(['93.184.216.34'])(new PsrRequest('POST', 'http://hooks.example.com:8080/orders'), [])->wait();
+
+    // A name that resolves to a private address among public ones, or to nothing, is refused.
+    expect(fn () => $handler(['93.184.216.34', '10.0.0.5'])($request, []))->toThrow(ConnectException::class, 'is not on the public internet')
+        ->and(fn () => $handler([])($request, []))->toThrow(ConnectException::class, 'could not be resolved')
+        ->and($sent)->toBe([
+            ['hooks.example.com:443:93.184.216.34,2606:4700:4700::1111'],
+            ['hooks.example.com:8080:93.184.216.34'],
+        ]);
+});
+
+it('tells public addresses from private ones', function (): void {
+    /** @var array{public: list<string>, private: list<string>} $addresses */
+    $addresses = json_decode((string) file_get_contents(dirname(__DIR__).'/Fixtures/webhook-addresses.json'), true);
+
+    expect(array_filter($addresses['public'], fn (string $address): bool => ! PublicAddressHandler::isPublic($address)))->toBe([])
+        ->and(array_filter($addresses['private'], PublicAddressHandler::isPublic(...)))->toBe([])
+        ->and(PublicAddressHandler::isPublic('not an address'))->toBeFalse();
 });
 
 it('sends events with an owner only to that owner\'s endpoints', function (): void {

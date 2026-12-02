@@ -76,14 +76,21 @@ final class DeliverWebhook implements ShouldQueue
         $error = null;
 
         try {
-            $response = $http->timeout(is_numeric($timeout) ? (int) $timeout : 10)
+            // A redirect is not followed: it could lead anywhere, and the signed body with it.
+            $request = $http->timeout(is_numeric($timeout) ? (int) $timeout : 10)
+                ->withoutRedirecting()
                 ->withHeaders([
                     'Webhook-Id' => $delivery->event_id,
                     Signer::HEADER => Signer::sign($body, $endpoint->secret, Date::now()->getTimestamp()),
                     'User-Agent' => 'Fusion Stack Webhooks',
                 ])
-                ->withBody($body, 'application/json')
-                ->post($endpoint->url);
+                ->withBody($body, 'application/json');
+
+            if (! $config->get('api.webhooks.allow_private_addresses')) {
+                $request->setHandler(new PublicAddressHandler);
+            }
+
+            $response = $request->post($endpoint->url);
             $status = $response->status();
             $error = $response->successful() ? null : "The endpoint responded with {$status}.";
         } catch (Throwable $e) {
