@@ -120,6 +120,19 @@ it('scopes keys to the route and the user', function (): void {
     expect(recalculate(['quantity' => 3])->json('run'))->toBe(3);
 });
 
+it('keeps guests at different addresses apart', function (): void {
+    $from = fn (string $ip): TestResponse => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+        ->postJson('baskets/7/recalculate', ['quantity' => 3], ['Idempotency-Key' => 'key-1']);
+
+    expect($from('203.0.113.7')->json('run'))->toBe(1);
+
+    // Someone else who sends the same key, path and body is not handed the first guest's response.
+    $other = $from('198.51.100.9');
+    expect($other->headers->has('Idempotent-Replayed'))->toBeFalse()
+        ->and($other->json('run'))->toBe(2)
+        ->and($from('203.0.113.7')->assertHeader('Idempotent-Replayed', 'true')->json('run'))->toBe(1);
+});
+
 it('scopes keys to the user when authentication is listed after the group', function (): void {
     $send = function (string $user) {
         Auth::forgetGuards(); // Guards keep their user between test requests; each real request starts fresh.

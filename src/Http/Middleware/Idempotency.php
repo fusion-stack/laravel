@@ -83,7 +83,7 @@ final readonly class Idempotency
             // Middleware after this one may have signed someone in, such as an application's own
             // authentication middleware, which Laravel does not sort before this one. The key was
             // looked up for whoever the request belonged to before that, so storing the response
-            // there would replay it to them: for a guest's scope, to anyone, without signing in.
+            // there would replay it to them: for a guest's scope, to any guest at that address.
             if ($this->scope($request) === $scope) {
                 $this->remember($storeKey, $fingerprint, $response);
             }
@@ -95,7 +95,8 @@ final readonly class Idempotency
     }
 
     /**
-     * Who the key belongs to, so clients cannot replay each other's responses.
+     * Who the key belongs to, so clients cannot replay each other's responses. A guest has only
+     * an address to go by, as for rate limits, so guests at one address share their keys.
      */
     private function scope(Request $request): string
     {
@@ -108,7 +109,7 @@ final readonly class Idempotency
         $user = $request->user();
 
         if (! $user instanceof Authenticatable) {
-            return 'guest';
+            return 'guest:'.$request->ip();
         }
 
         $id = $user->getAuthIdentifier();
