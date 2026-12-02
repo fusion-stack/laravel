@@ -5,6 +5,7 @@ use FusionStack\Laravel\Caching\CacheResponse;
 use FusionStack\Laravel\Caching\FlushesResponseCache;
 use FusionStack\Laravel\Caching\ResponseCacheDriver;
 use FusionStack\Laravel\Tests\Fixtures\RenameNameToFullName;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
@@ -130,6 +131,14 @@ it('keeps entries per client unless shared', function (): void {
 
     cached('customers', token: $ada)->assertHeader('X-Response-Cache', 'miss');
     cached('customers', token: $grace)->assertHeader('X-Response-Cache', 'hit');
+});
+
+it('keeps entries per user for guards that are not in api.auth.guards', function (): void {
+    $as = fn (string $user): TestResponse => $this->actingAs(new GenericUser(['id' => $user]))->getJson('customers/1', ['Api-Version' => '2026-06-01']);
+
+    $as('ada')->assertHeader('X-Response-Cache', 'miss');
+    $as('grace')->assertHeader('X-Response-Cache', 'miss')->assertJsonPath('data.attributes.run', 2);
+    $as('ada')->assertHeader('X-Response-Cache', 'hit')->assertJsonPath('data.attributes.run', 1);
 });
 
 it('keeps entries per client when the query is not valid UTF-8', function (): void {

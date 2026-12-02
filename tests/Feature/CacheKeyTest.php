@@ -3,6 +3,7 @@
 use FusionStack\Laravel\Auth\ApiClient;
 use FusionStack\Laravel\Caching\CacheKey;
 use FusionStack\Laravel\Versioning\ApiVersion;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Request;
 
 function keyFor(string $uri, ?string $client = 'api_key:1', ?string $version = '2026-06-01', string $method = 'GET'): CacheKey
@@ -70,4 +71,17 @@ it('keeps callers and paths apart when the query is not valid UTF-8', function (
         ->and($key)->not->toBe((string) keyFor('/v1/orders?filter[name]=%FF', client: null))
         ->and($key)->not->toBe((string) keyFor('/v1/customers?filter[name]=%FF'))
         ->and($key)->not->toBe((string) keyFor('/v1/orders?filter[name]=a'));
+});
+
+it('scopes the key to the signed-in user when the request has no client', function (): void {
+    $account = function (?string $user): ?string {
+        $request = Request::create('/v1/orders');
+        $request->setUserResolver(fn () => $user === null ? null : new GenericUser(['id' => $user]));
+
+        return CacheKey::for($request)->parts()['account'];
+    };
+
+    expect($account('ada'))->toBe(GenericUser::class.':ada')
+        ->and($account('grace'))->toBe(GenericUser::class.':grace')
+        ->and($account(null))->toBe('guest');
 });
