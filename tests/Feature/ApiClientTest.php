@@ -115,6 +115,36 @@ it('authenticates API keys and records their use', function (): void {
     getAs('whoami', 'fs_live_'.str_repeat('x', 40))->assertExactJson(['client' => null, 'user' => null]);
 });
 
+it('turns away a key from the moment it expires', function (): void {
+    [$key, $plain] = ApiKey::issue('CI', expiresAt: now()->addDays(30));
+    [$forever, $plainForever] = ApiKey::issue('Billing');
+    $expiry = $key->fresh()->expires_at;
+
+    expect($forever->fresh()->expires_at)->toBeNull();
+
+    $this->travelTo($expiry->copy()->subSecond());
+    getAs('whoami', $plain)->assertJsonPath('client', "api_key:{$key->id}");
+
+    $this->travelTo($expiry);
+    getAs('whoami', $plain)->assertExactJson(['client' => null, 'user' => null]);
+    getAs('whoami', $plainForever)->assertJsonPath('client', "api_key:{$forever->id}");
+});
+
+it('turns away test keys in production, unless the application allows them', function (): void {
+    [$test, $plainTest] = ApiKey::issue('Staging', test: true);
+    [$live, $plainLive] = ApiKey::issue('Billing');
+
+    expect($plainTest)->toStartWith('fs_test_');
+    getAs('whoami', $plainTest)->assertJsonPath('client', "api_key:{$test->id}");
+
+    $this->app['env'] = 'production';
+    getAs('whoami', $plainTest)->assertExactJson(['client' => null, 'user' => null]);
+    getAs('whoami', $plainLive)->assertJsonPath('client', "api_key:{$live->id}");
+
+    config(['api.auth.test_keys_in_production' => true]);
+    getAs('whoami', $plainTest)->assertJsonPath('client', "api_key:{$test->id}");
+});
+
 it('checks scopes from attributes and middleware', function (string $method, string $uri, array $scopes, int $status, ?string $code): void {
     [, $plain] = ApiKey::issue('Test', $scopes);
     Auth::forgetGuards();
@@ -233,4 +263,24 @@ it('creates and pins keys from the command line', function (): void {
 
     $this->artisan('api:key:pin', ['key' => $key->id, 'version' => '2025-06-01'])->assertFailed();
     $this->artisan('api:key:pin', ['key' => 999])->assertFailed();
+});
+
+it('creates keys that expire from the command line', function (): void {
+    $this->freezeTime();
+
+    $this->artisan('api:key:create', ['name' => 'CI', '--expires-in' => '30'])
+        ->expectsOutputToContain('Expires')
+        ->assertSuccessful();
+    $this->artisan('api:key:create', ['name' => 'Forever'])
+        ->doesntExpectOutputToContain('Expires')
+        ->assertSuccessful();
+
+    expect(ApiKey::query()->where('name', 'CI')->firstOrFail()->expires_at?->timestamp)->toBe(now()->addDays(30)->timestamp)
+        ->and(ApiKey::query()->where('name', 'Forever')->firstOrFail()->expires_at)->toBeNull();
+
+    foreach (['0', '-1', 'soon', '1.5', '36501'] as $days) {
+        $this->artisan('api:key:create', ['name' => 'Wrong', '--expires-in' => $days])->assertFailed();
+    }
+
+    expect(ApiKey::query()->where('name', 'Wrong')->exists())->toBeFalse();
 });

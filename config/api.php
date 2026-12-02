@@ -36,6 +36,10 @@ return [
     | Guards without a resolver use `resolver`, which reads the attributes in
     | `attributes` from the authenticated model or token claims.
     |
+    | An `fs_test_` key is for development and staging, where it is easiest
+    | to leak. Production turns such keys away unless
+    | `test_keys_in_production` is on.
+    |
     */
 
     'auth' => [
@@ -51,6 +55,7 @@ return [
             'version' => 'api_version',
             'rate_limit_tier' => 'api_rate_limit_tier',
         ],
+        'test_keys_in_production' => false,
     ],
 
     /*

@@ -2,6 +2,7 @@
 
 namespace FusionStack\Laravel\Auth;
 
+use DateTimeInterface;
 use Illuminate\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Authenticatable as AuthenticatableContract;
 use Illuminate\Database\Eloquent\Model;
@@ -12,7 +13,9 @@ use Illuminate\Support\Str;
 /**
  * A server-to-server API key, authenticated by the `api_key` guard with
  * `Authorization: Bearer fs_live_…`. Only a hash of the key is stored; issue() returns the key
- * itself once.
+ * itself once. A key works until it is revoked or reaches `expires_at`. An `fs_test_` key is for
+ * development and staging: production turns it away unless `api.auth.test_keys_in_production`
+ * is on, so a test key that leaks from a laptop or a CI log opens nothing there.
  *
  * @property int $id
  * @property string $name
@@ -24,6 +27,7 @@ use Illuminate\Support\Str;
  * @property string|null $rate_limit_tier
  * @property Carbon|null $last_used_at
  * @property Carbon|null $revoked_at
+ * @property Carbon|null $expires_at
  *
  * @phpstan-consistent-constructor
  */
@@ -47,9 +51,10 @@ class ApiKey extends Model implements AuthenticatableContract
      *
      * @param  list<string>  $scopes
      * @param  array<string, mixed>  $attributes  Other columns, such as `rate_limit_tier` or the owner.
+     * @param  DateTimeInterface|null  $expiresAt  When the key stops working. Null never expires.
      * @return array{static, string} The key and its plain-text value, which is not stored.
      */
-    public static function issue(string $name, array $scopes = [], ?string $version = null, bool $test = false, array $attributes = []): array
+    public static function issue(string $name, array $scopes = [], ?string $version = null, bool $test = false, array $attributes = [], ?DateTimeInterface $expiresAt = null): array
     {
         $prefix = $test ? self::TEST_PREFIX : self::LIVE_PREFIX;
         $plain = $prefix.Str::random(40);
@@ -61,6 +66,11 @@ class ApiKey extends Model implements AuthenticatableContract
         }
 
         $key = new static([...$attributes, 'name' => $name, 'prefix' => $prefix, 'hint' => substr($plain, -4), 'scopes' => $scopes, 'version' => $version]);
+
+        if ($expiresAt !== null) {
+            $key->expires_at = Carbon::instance($expiresAt);
+        }
+
         $key->token_hash = hash('sha256', $plain);
         $key->save();
 
@@ -68,16 +78,27 @@ class ApiKey extends Model implements AuthenticatableContract
     }
 
     /**
-     * The unrevoked key with this plain-text value. Values without a key prefix are not looked
-     * up, so other bearer tokens, such as Sanctum's, cost no query.
+     * The key with this plain-text value, unless it is revoked or expired, or a test key in
+     * production. Values without a key prefix are not looked up, so other bearer tokens, such as
+     * Sanctum's, cost no query.
      */
     public static function findByToken(string $token): ?static
     {
-        if (! str_starts_with($token, self::LIVE_PREFIX) && ! str_starts_with($token, self::TEST_PREFIX)) {
+        $test = str_starts_with($token, self::TEST_PREFIX);
+
+        if (! $test && ! str_starts_with($token, self::LIVE_PREFIX)) {
             return null;
         }
 
-        return static::query()->where('token_hash', hash('sha256', $token))->whereNull('revoked_at')->first();
+        if ($test && app()->isProduction() && ! app('config')->get('api.auth.test_keys_in_production')) {
+            return null;
+        }
+
+        $key = static::query()->where('token_hash', hash('sha256', $token))->whereNull('revoked_at')->first();
+
+        // Checked here, not in the query, so keys keep working in an application that has not
+        // yet run the migration that adds the column.
+        return $key?->expires_at?->lte(now()) === true ? null : $key;
     }
 
     /**
@@ -117,6 +138,6 @@ class ApiKey extends Model implements AuthenticatableContract
 
     protected function casts(): array
     {
-        return ['scopes' => 'array', 'last_used_at' => 'datetime', 'revoked_at' => 'datetime'];
+        return ['scopes' => 'array', 'last_used_at' => 'datetime', 'revoked_at' => 'datetime', 'expires_at' => 'datetime'];
     }
 }
