@@ -263,6 +263,12 @@ return [
     | Fusion Stack's colours. Scalar's developer toolbar and AI assistant are
     | off unless set here.
     |
+    | Each renderer's script is loaded from `url`, a fixed version on a CDN.
+    | The browser only runs it when it matches `integrity`, so a file that
+    | changed on the CDN never runs on your reference. When you change a
+    | `url`, such as to a newer version or a copy you host, set `integrity`
+    | to that file's hash, or to null to load it unchecked.
+    |
     */
 
     'docs' => [
@@ -271,11 +277,13 @@ return [
         'middleware' => [],
         'renderer' => 'scalar',
         'scalar' => [
-            'url' => 'https://cdn.jsdelivr.net/npm/@scalar/api-reference',
+            'url' => 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.js',
+            'integrity' => 'sha384-v1p/+OBXCeOjkLrNN8uhg7ZOlv9i0cnHZzvLyo2n6tk/P+xsqdL3Lqj89PT3V1Ly',
             'config' => [],
         ],
         'redoc' => [
-            'url' => 'https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js',
+            'url' => 'https://cdn.redoc.ly/redoc/v2.5.4/bundles/redoc.standalone.js',
+            'integrity' => 'sha384-w447zOpYfw/1Tv/5AK9NfHTlQIqE3RVR6KY62jCyy9zNDgO64cMwGGP1Fj0zJVf5',
         ],
         // api:docs:lint lists what has no description. 'fail' also exits with an error, for CI.
         'lint' => 'warn',

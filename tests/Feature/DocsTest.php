@@ -58,8 +58,19 @@ it('offers the released versions that are not retired, the latest first and by d
         ],
         'metaData' => ['title' => 'Shop API'],
     ])
-        ->and($response->getContent())->toContain('<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>');
+        ->and($response->getContent())->toContain('<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.js" integrity="sha384-v1p/+OBXCeOjkLrNN8uhg7ZOlv9i0cnHZzvLyo2n6tk/P+xsqdL3Lqj89PT3V1Ly" crossorigin="anonymous"></script>');
 });
+
+it('loads another script unchecked, or checked against its own hash', function (string $renderer): void {
+    // The default hash would make the browser refuse any other file, so it must not be kept.
+    config(['api.docs.renderer' => $renderer, "api.docs.{$renderer}" => ['url' => '/vendor/reference.js?a=1&b=2']]);
+    expect($this->get('/docs')->assertOk()->getContent())->toContain('<script src="/vendor/reference.js?a=1&amp;b=2"></script>')
+        ->not->toContain('integrity=');
+
+    config(["api.docs.{$renderer}.integrity" => 'sha384-"own']);
+    expect($this->get('/docs')->assertOk()->getContent())
+        ->toContain('<script src="/vendor/reference.js?a=1&amp;b=2" integrity="sha384-&quot;own" crossorigin="anonymous"></script>');
+})->with(['scalar', 'redoc']);
 
 it('themes the reference and hides Scalar\'s own tools, unless the application sets them', function (): void {
     $default = scalarConfiguration($this->get('/docs')->assertOk());
@@ -107,7 +118,7 @@ it('renders with Redoc and a version select', function (): void {
     expect($latest)->toContain(
         '<option value="2026-06-01-atlas" selected>2026-06-01.atlas (latest)</option><option value="2026-02-01">2026-02-01 (deprecated)</option><option value="2026-01-01">2026-01-01 (sunset 2099-01-01)</option></select>',
         'Redoc.init("'.url('/docs/openapi.json?version=2026-06-01.atlas').'"',
-        '<script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>',
+        '<script src="https://cdn.redoc.ly/redoc/v2.5.4/bundles/redoc.standalone.js" integrity="sha384-w447zOpYfw/1Tv/5AK9NfHTlQIqE3RVR6KY62jCyy9zNDgO64cMwGGP1Fj0zJVf5" crossorigin="anonymous"></script>',
         '<a href="'.url('/docs/changelog').'">Changelog</a>',
     )
         ->and($old)->toContain('<option value="2026-01-01" selected>', 'Redoc.init("'.url('/docs/openapi.json?version=2026-01-01').'"')

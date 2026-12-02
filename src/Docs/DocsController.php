@@ -112,11 +112,10 @@ final readonly class DocsController
         }
 
         $configuration = json_encode([...$defaults, ...$options, 'sources' => $documents, 'metaData' => ['title' => $this->title()]], self::JSON_IN_HTML);
-        $script = e($this->config->string('api.docs.scalar.url'));
 
         return $this->page($this->title(), <<<HTML
             <div id="app"></div>
-            <script src="{$script}"></script>
+            {$this->script('scalar')}
             <script>Scalar.createApiReference('#app', {$configuration})</script>
             HTML);
     }
@@ -143,7 +142,6 @@ final readonly class DocsController
             <a href="{$this->escapedRoute('fusion-stack.docs.changelog')}">Changelog</a>
             HTML;
         $url = json_encode($selected['url'], self::JSON_IN_HTML);
-        $script = e($this->config->string('api.docs.redoc.url'));
 
         return $this->page($this->title(), <<<HTML
             <style>
@@ -154,9 +152,23 @@ final readonly class DocsController
             </style>
             <header><strong>{$this->escapedTitle()}</strong>{$switcher}</header>
             <div id="redoc"></div>
-            <script src="{$script}"></script>
+            {$this->script('redoc')}
             <script>Redoc.init({$url}, {}, document.getElementById('redoc'))</script>
             HTML);
+    }
+
+    /**
+     * The element that loads a renderer's script. The page runs whatever the URL serves, so with
+     * an `integrity` hash the browser refuses a file that is not the one the hash was made from.
+     */
+    private function script(string $renderer): string
+    {
+        $url = e($this->config->string("api.docs.{$renderer}.url"));
+        $integrity = $this->config->get("api.docs.{$renderer}.integrity");
+
+        return is_string($integrity) && $integrity !== ''
+            ? sprintf('<script src="%s" integrity="%s" crossorigin="anonymous"></script>', $url, e($integrity))
+            : sprintf('<script src="%s"></script>', $url);
     }
 
     /**
