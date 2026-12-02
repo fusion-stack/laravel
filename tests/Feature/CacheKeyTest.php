@@ -62,3 +62,12 @@ it('widens the account and drops the version on request', function (): void {
         ->and((string) $ada)->not->toBe((string) $ada->withoutVersion())
         ->and((string) keyFor('/v1/orders', method: 'HEAD'))->toBe((string) $ada);
 });
+
+it('keeps callers and paths apart when the query is not valid UTF-8', function (): void {
+    $key = (string) keyFor('/v1/orders?filter[name]=%FF');
+
+    expect($key)->not->toBe((string) keyFor('/v1/orders?filter[name]=%FF', client: 'api_key:2'))
+        ->and($key)->not->toBe((string) keyFor('/v1/orders?filter[name]=%FF', client: null))
+        ->and($key)->not->toBe((string) keyFor('/v1/customers?filter[name]=%FF'))
+        ->and($key)->not->toBe((string) keyFor('/v1/orders?filter[name]=a'));
+});

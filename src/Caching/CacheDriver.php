@@ -67,6 +67,7 @@ final readonly class CacheDriver implements ResponseCacheDriver
             $generations[$tag] = is_string($generation) ? $generation : '';
         }
 
-        return self::PREFIX.hash('xxh128', $key."\n".json_encode($generations));
+        // A tag may hold a route parameter, which need not be UTF-8. See CacheKey::__toString().
+        return self::PREFIX.hash('xxh128', $key."\n".json_encode($generations, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
     }
 }

@@ -72,7 +72,10 @@ final readonly class CacheKey implements Stringable
 
     public function __toString(): string
     {
-        return 'fusion-stack:'.hash('xxh128', (string) json_encode($this->parts()));
+        // A query string may hold bytes that are not UTF-8, which json_encode refuses by default.
+        // They are substituted, and anything else it refuses throws: a key made from a failed
+        // encoding would be the same for every caller, path and query.
+        return 'fusion-stack:'.hash('xxh128', json_encode($this->parts(), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
     }
 
     /**

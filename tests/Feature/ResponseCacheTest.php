@@ -132,6 +132,15 @@ it('keeps entries per client unless shared', function (): void {
     cached('customers', token: $grace)->assertHeader('X-Response-Cache', 'hit');
 });
 
+it('keeps entries per client when the query is not valid UTF-8', function (): void {
+    [, $ada] = ApiKey::issue('Ada');
+    [, $grace] = ApiKey::issue('Grace');
+
+    cached('customers/1?x=%FF', token: $ada)->assertHeader('X-Response-Cache', 'miss');
+    cached('customers/1?x=%FF', token: $grace)->assertHeader('X-Response-Cache', 'miss')->assertJsonPath('data.attributes.run', 2);
+    cached('customers/1?x=%FF', token: $ada)->assertHeader('X-Response-Cache', 'hit')->assertJsonPath('data.attributes.run', 1);
+});
+
 it('drops entries when a model with their tag is saved or deleted', function (): void {
     cached('customers/1');
     cached('customers/2');
