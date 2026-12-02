@@ -22,6 +22,10 @@ use Symfony\Component\HttpFoundation\Response;
  * `Idempotency-Key` runs under a lock and its response is stored; retries get that response
  * back with `Idempotent-Replayed: true` instead of running again. Runs before the version
  * transforms, so it stores and replays the response exactly as the pinned version sees it.
+ *
+ * Keys belong to whoever the request is from when it reaches this middleware. A response is not
+ * stored when that changed by the time it was made, so authenticate before this middleware, as
+ * Laravel's `auth` middleware does wherever it is listed, for retries to be replayed.
  */
 final readonly class Idempotency
 {
@@ -55,7 +59,8 @@ final readonly class Idempotency
             throw new ApiException(ApiErrorCode::InvalidIdempotencyKey, 'Use a unique value of up to 255 characters, such as a UUID.', header: self::HEADER);
         }
 
-        $storeKey = hash('sha256', implode("\n", [$this->scope($request), $request->method(), $request->path(), $key]));
+        $scope = $this->scope($request);
+        $storeKey = hash('sha256', implode("\n", [$scope, $request->method(), $request->path(), $key]));
         $fingerprint = $this->fingerprint($request);
 
         if (($stored = $this->store->get($storeKey)) !== null) {
@@ -74,7 +79,14 @@ final readonly class Idempotency
             }
 
             $response = $next($request);
-            $this->remember($storeKey, $fingerprint, $response);
+
+            // Middleware after this one may have signed someone in, such as an application's own
+            // authentication middleware, which Laravel does not sort before this one. The key was
+            // looked up for whoever the request belonged to before that, so storing the response
+            // there would replay it to them: for a guest's scope, to anyone, without signing in.
+            if ($this->scope($request) === $scope) {
+                $this->remember($storeKey, $fingerprint, $response);
+            }
 
             return $response;
         } finally {

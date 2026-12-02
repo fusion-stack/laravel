@@ -13,6 +13,21 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 
+/** An application's own authentication middleware. Laravel sorts only its own, so this one stays where it is listed. */
+final class IdempotencyMemberAuth
+{
+    public function handle(Request $request, Closure $next): mixed
+    {
+        if (! Auth::guard('token')->check()) {
+            abort(401, 'Not a member.');
+        }
+
+        Auth::shouldUse('token');
+
+        return $next($request);
+    }
+}
+
 /*
  * 2026-01-01  baskets take `qty`
  * 2026-11-30  `qty` renamed to `quantity` (latest)
@@ -32,6 +47,7 @@ beforeEach(function (): void {
 
     // Without SubstituteBindings in front, Laravel's sorting would leave auth after the group.
     Route::middleware('fusion-stack')->post('tokened', fn () => ['run' => Cache::increment('runs')])->middleware('auth:token');
+    Route::middleware('fusion-stack')->post('membered', fn (Request $request) => ['member' => $request->user()?->getAuthIdentifier(), 'run' => Cache::increment('runs')])->middleware(IdempotencyMemberAuth::class);
 
     // SubstituteBindings first, as in Laravel's api group, so the middleware priority applies.
     Route::middleware([SubstituteBindings::class, 'fusion-stack'])->group(function (): void {
@@ -114,6 +130,24 @@ it('scopes keys to the user when authentication is listed after the group', func
     expect($send('ada')->json('run'))->toBe(1)
         ->and($send('grace')->json('run'))->toBe(2)
         ->and($send('ada')->assertHeader('Idempotent-Replayed', 'true')->json('run'))->toBe(1);
+});
+
+it('does not store a response for someone who signed in after the key was looked up', function (): void {
+    $send = function (?string $user) {
+        // Each real request starts with fresh guards and the default guard.
+        Auth::forgetGuards();
+        Auth::shouldUse('web');
+
+        return $this->postJson('membered', [], ['Idempotency-Key' => 'key-1', ...($user === null ? [] : ['Authorization' => "Bearer {$user}"])]);
+    };
+
+    // The key was looked up as a guest's, so none of these is stored there for the next caller.
+    expect($send('ada')->assertOk()->json())->toBe(['member' => 'ada', 'run' => 1])
+        ->and($send('grace')->assertOk()->json())->toBe(['member' => 'grace', 'run' => 2])
+        ->and($send('ada')->assertOk()->assertHeaderMissing('Idempotent-Replayed')->json('run'))->toBe(3);
+
+    // A replay would answer before the middleware that turns a guest away.
+    $send(null)->assertUnauthorized()->assertHeaderMissing('Idempotent-Replayed');
 });
 
 it('stores 4xx responses', function (): void {
