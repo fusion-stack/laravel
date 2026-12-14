@@ -32,12 +32,14 @@ final readonly class Describe
     /**
      * @param  mixed  $example  An example value; null for none. Request examples use it.
      * @param  array<array-key, string>  $values  What each allowed value means, such as ['paid' => 'Paid, not yet shipped']. Also limits the field to these values.
+     * @param  bool  $nullable  Whether a resource attribute that is not a nullable column can also be null. Form requests and relationships ignore it.
      */
     public function __construct(
         public string $field,
         public ?string $description = null,
         public mixed $example = null,
         public array $values = [],
+        public bool $nullable = false,
     ) {}
 
     /**
@@ -67,6 +69,7 @@ final readonly class Describe
                     is_string($value['description'] ?? null) ? $value['description'] : null,
                     $value['example'] ?? null,
                     is_array($value['values'] ?? null) ? array_filter($value['values'], is_string(...)) : [],
+                    ($value['nullable'] ?? false) === true,
                 ),
                 default => null,
             };

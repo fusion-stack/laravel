@@ -477,6 +477,11 @@ final class Generator
 
             if (isset($describes[$attribute])) {
                 $schema = $describes[$attribute]->apply($schema);
+
+                // Only attributes: request bodies are nullable by their rules, and a relationship's data says so itself.
+                if ($describes[$attribute]->nullable && is_string($schema['type'] ?? null)) {
+                    $schema['type'] = [$schema['type'], 'null'];
+                }
             }
 
             $properties[$this->clientName($type, $attribute)] = $schema === [] ? new \stdClass : $schema;
