@@ -228,9 +228,13 @@ final class Generator
         );
         $description = implode("\n\n", array_filter([$endpoint?->description, ...$scopeNotes]));
 
+        // A GET or HEAD request has no body, so its form request's rules are query parameters.
+        $rulesInQuery = $rules !== [] && in_array($method, ['GET', 'HEAD'], true);
+
         $parameters = [
             ...array_map(fn (string $name): array => ['name' => $name, 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']], array_values(array_filter($route->parameterNames(), is_string(...)))),
             ...($query === null ? [] : $this->queryParameters($query, $request, $collection, $queryDescribes, $queryClass)),
+            ...($rulesInQuery ? $this->ruleParameters($rules, $request, $describes, $formClass) : []),
             ...$this->headerParameters($method),
         ];
 
@@ -246,7 +250,7 @@ final class Generator
             'description' => $description === '' ? null : $description,
             'tags' => $endpoint !== null && $endpoint->tags !== [] ? $endpoint->tags : $this->tags($path),
             'parameters' => $parameters === [] ? null : $parameters,
-            'requestBody' => $rules === [] ? null : $this->requestBody($rules, $request, $example, $describes, $formClass),
+            'requestBody' => $rules === [] || $rulesInQuery ? null : $this->requestBody($rules, $request, $example, $describes, $formClass),
             'responses' => $responses,
             'security' => $this->config->get('api.auth.enabled')
                 ? ($scopes === [] ? [new \stdClass, ['bearer' => []]] : [['bearer' => array_values(array_unique($scopes))]])
@@ -796,6 +800,71 @@ final class Generator
             422 => $body,
             429 => (bool) $this->config->get('api.rate_limit.enabled'),
         ]));
+    }
+
+    /**
+     * A GET endpoint's form request rules as query parameters: `q` for a field, `filter[status]` for
+     * a nested one. A field whose rules include `array` is a comma-separated list, as ApiRequest
+     * splits it, typed from its `field.*` rules.
+     *
+     * @param  array<string, mixed>  $rules
+     * @param  array<string, Describe>  $describes
+     * @return list<array<string, mixed>>
+     */
+    private function ruleParameters(array $rules, Request $request, array $describes, string $formClass): array
+    {
+        $schema = RuleSchema::from($rules);
+        $parameters = [];
+
+        foreach ($rules as $field => $fieldRules) {
+            $segments = explode('.', $field);
+
+            if (in_array('*', $segments, true)) {
+                continue;
+            }
+
+            $describe = $describes[$field] ?? null;
+
+            if ($describe === null) {
+                $this->missing('field', $field, $formClass);
+            }
+
+            $property = $schema;
+            $required = false;
+
+            foreach ($segments as $segment) {
+                $names = $property['required'] ?? [];
+                $required = is_array($names) && in_array($segment, $names, true);
+                $children = $property['properties'] ?? [];
+                $child = is_array($children) ? $children[$segment] ?? [] : [];
+                $property = is_array($child) ? $child : [];
+            }
+
+            // A parent of nested fields (`filter` for `filter.status`) is not a parameter itself.
+            if (($property['type'] ?? null) === 'object') {
+                continue;
+            }
+
+            $segments[0] = $this->clientName('', $segments[0], $request);
+            $name = array_shift($segments).implode('', array_map(fn (string $segment): string => "[{$segment}]", $segments));
+            $parameter = array_filter([
+                'name' => $name,
+                'in' => 'query',
+                'description' => $describe?->description,
+                'required' => $required ?: null,
+            ], fn (mixed $value): bool => $value !== null);
+
+            if (in_array('array', (array) ($property['type'] ?? []), true)) {
+                $parameter += ['style' => 'form', 'explode' => false];
+            }
+
+            $property = $describe === null ? $property : $describe->apply($property);
+            unset($property['description']);
+            $parameter['schema'] = $property === [] ? new \stdClass : $property;
+            $parameters[] = $parameter;
+        }
+
+        return $parameters;
     }
 
     /**

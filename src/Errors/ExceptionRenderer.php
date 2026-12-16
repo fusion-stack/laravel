@@ -111,7 +111,8 @@ final readonly class ExceptionRenderer
     {
         $segments = explode('.', $field);
 
-        if (Arr::has($request->query(), $field) && ! Arr::has($request->post(), $field)) {
+        // A GET or HEAD request has no body, so each field is a query parameter, even one left out.
+        if ($request->isMethod('GET') || $request->isMethod('HEAD') || (Arr::has($request->query(), $field) && ! Arr::has($request->post(), $field))) {
             $first = array_shift($segments);
 
             return ['parameter' => $first.implode('', array_map(fn (string $segment): string => "[{$segment}]", $segments))];

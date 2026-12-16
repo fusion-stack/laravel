@@ -149,6 +149,33 @@ final class OpenApiTagController
     }
 }
 
+#[Describe('q', 'The text to find.')]
+#[Describe('types', 'Which record types to search.')]
+#[Describe('limit', 'Results per type.')]
+#[Describe('filter.status', 'Only records with this status.')]
+final class OpenApiSearchRequest extends ApiRequest
+{
+    public function rules(): array
+    {
+        return [
+            'q' => ['required', 'string', 'max:100'],
+            'types' => ['sometimes', 'array'],
+            'types.*' => ['string', 'in:orders,customers'],
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'filter.status' => ['sometimes', 'string'],
+        ];
+    }
+}
+
+final class OpenApiSearchController
+{
+    #[Endpoint('Search', 'Finds orders and customers.')]
+    public function index(OpenApiSearchRequest $request): array
+    {
+        return $request->validated();
+    }
+}
+
 final class OpenApiLegacyOrderController
 {
     #[Endpoint('Cancel an order, without scopes')]
@@ -450,4 +477,33 @@ it('types JSON casts and fields that are not columns by their example', function
         // Request bodies follow their rules, and a relationship object is never null.
         ->and($body['uses']['type'])->toBe('integer')
         ->and($resource['relationships']['properties']['owner']['type'])->toBe('object');
+});
+
+it('documents a GET endpoint\'s form request rules as query parameters, not a body', function (): void {
+    Route::middleware('fusion-stack')->get('search', [OpenApiSearchController::class, 'index']);
+
+    $operation = openApi(null)['paths']['/search']['get'];
+    $param = fn (string $name): array => collect($operation['parameters'])->firstWhere('name', $name);
+
+    expect($operation)->not->toHaveKey('requestBody')
+        ->and(parameterNames($operation))->toContain('q', 'types', 'limit', 'filter[status]')->not->toContain('types.*', 'filter')
+        ->and($param('q'))->toBe(['name' => 'q', 'in' => 'query', 'description' => 'The text to find.', 'required' => true, 'schema' => ['maxLength' => 100, 'type' => 'string']])
+        ->and($param('types'))->toMatchArray(['style' => 'form', 'explode' => false])->not->toHaveKey('required')
+        ->and($param('types')['schema']['items']['enum'])->toBe(['orders', 'customers'])
+        ->and($param('limit')['schema'])->toMatchArray(['type' => 'integer', 'minimum' => 1, 'maximum' => 20])
+        ->and($param('filter[status]')['description'])->toBe('Only records with this status.')
+        ->and(array_keys($operation['responses']))->toContain(422)->not->toContain(409);
+});
+
+it('reads a comma-separated list for a GET form request\'s array field', function (): void {
+    Route::middleware('fusion-stack')->get('search', [OpenApiSearchController::class, 'index']);
+
+    $this->getJson('/search?q=pipe&types=orders,customers&limit=5')
+        ->assertOk()
+        ->assertExactJson(['q' => 'pipe', 'types' => ['orders', 'customers'], 'limit' => '5']);
+
+    $this->getJson('/search?types=orders,invoices')
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.0.source.parameter', 'q')
+        ->assertJsonPath('errors.1.source.parameter', 'types[1]');
 });
